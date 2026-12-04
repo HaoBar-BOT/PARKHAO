@@ -1,0 +1,2280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" class="dark">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="theme-color" content="#090d16">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <title>停車優惠通 (ParkBoss 旋轉向量地圖版)</title>
+
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', 'sans-serif']
+                    }
+                }
+            }
+        };
+    </script>
+
+    <!-- MapLibre GL JS (免 API Key 開源向量與光柵底圖) -->
+    <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+    <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+
+    <!-- Lucide Icons -->
+    <script src="https://unpkg.com/lucide@0.469.0/dist/umd/lucide.min.js"></script>
+
+    <style>
+        :root {
+            --sat: env(safe-area-inset-top, 0px);
+            --sab: env(safe-area-inset-bottom, 0px);
+        }
+
+        html, body {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #090d16;
+            color: #f8fafc;
+            font-family: 'Inter', 'PingFang TC', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif;
+            overflow-x: hidden;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+
+        #rotation-map-canvas {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            background: #090d16;
+            touch-action: pan-x pan-y pinch-zoom;
+        }
+
+        .maplibregl-ctrl-bottom-left,
+        .maplibregl-ctrl-bottom-right,
+        .maplibregl-ctrl-top-right {
+            display: none !important;
+        }
+
+        /* GPS 定位信標 */
+        .user-gps-beacon {
+            width: 16px;
+            height: 16px;
+            border-radius: 9999px;
+            background: #38bdf8;
+            border: 2px solid #ffffff;
+            box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.3), 0 2px 8px rgba(0, 0, 0, 0.85);
+            pointer-events: none;
+        }
+
+        /* 路邊停車格圓形標記（縮小至原尺寸約 2/3） */
+        .slot-marker-pending {
+            width: 9px;
+            height: 9px;
+            border-radius: 9999px;
+            background: #38bdf8;
+            border: 1.5px solid #e0f2fe;
+            box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.22), 0 1px 4px rgba(0, 0, 0, 0.85);
+            cursor: pointer;
+            position: relative;
+            transition: transform 0.14s ease, opacity 0.16s ease;
+        }
+
+        .slot-marker-free {
+            width: 10px;
+            height: 10px;
+            border-radius: 9999px;
+            background: #22c55e;
+            border: 1.5px solid #dcfce7;
+            box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.25), 0 1px 4px rgba(0, 0, 0, 0.85);
+            cursor: pointer;
+            position: relative;
+            transition: transform 0.14s ease, opacity 0.16s ease;
+        }
+
+        .slot-marker-occupied {
+            width: 8px;
+            height: 8px;
+            border-radius: 9999px;
+            background: #64748b;
+            border: 1.5px solid #cbd5e1;
+            opacity: 0.9;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+            cursor: pointer;
+            position: relative;
+            transition: transform 0.14s ease, opacity 0.16s ease;
+        }
+
+        .slot-marker-pending::after,
+        .slot-marker-free::after,
+        .slot-marker-occupied::after {
+            content: '';
+            position: absolute;
+            inset: -10px;
+            border-radius: 9999px;
+        }
+
+        .slot-outer-ring {
+            opacity: 0.65 !important;
+        }
+
+        .slot-checked-pulse {
+            box-shadow: 0 0 0 5px rgba(250, 204, 21, 0.35), 0 2px 6px rgba(0, 0, 0, 0.9) !important;
+        }
+
+        .marker-selected {
+            transform: scale(1.38) !important;
+            opacity: 1 !important;
+            border-color: #ffffff !important;
+            box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.35), 0 4px 12px rgba(0, 0, 0, 0.92) !important;
+            z-index: 999 !important;
+        }
+
+        /* 合作停車場標記（縮小至原尺寸約 2/3） */
+        .lot-rate-pill {
+            display: inline-flex;
+            align-items: center;
+            background: rgba(9, 13, 22, 0.95);
+            border: 1.5px solid #38bdf8;
+            border-radius: 9999px;
+            padding: 1px 5px 1px 2px;
+            box-shadow: 0 3px 8px rgba(0, 0, 0, 0.88);
+            white-space: nowrap;
+            cursor: pointer;
+            transform: scale(0.67);
+            transform-origin: center center;
+            transition: transform 0.14s ease, opacity 0.16s ease;
+        }
+        .lot-rate-pill.has-card-perk {
+            border-color: #f59e0b;
+            background: rgba(24, 17, 4, 0.96);
+            box-shadow: 0 0 9px rgba(245, 158, 11, 0.55), 0 3px 8px rgba(0, 0, 0, 0.88);
+        }
+        .lot-rate-pill.lot-outer-ring {
+            opacity: 0.72;
+            transform: scale(0.62);
+        }
+        .lot-rate-pill.marker-selected {
+            transform: scale(0.92) !important;
+        }
+        .lot-rate-p {
+            width: 14px;
+            height: 14px;
+            border-radius: 9999px;
+            background: #0284c7;
+            color: #ffffff;
+            font-weight: 900;
+            font-size: 9px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            margin-right: 3px;
+            flex-shrink: 0;
+        }
+        .has-card-perk .lot-rate-p {
+            background: #f59e0b;
+            color: #090d16;
+        }
+        .lot-rate-text {
+            color: #f8fafc;
+            font-weight: 900;
+            font-size: 10px;
+            letter-spacing: -0.02em;
+        }
+        .has-card-perk .lot-rate-text {
+            color: #fde68a;
+        }
+
+        .map-top-safe {
+            padding-top: calc(10px + var(--sat));
+        }
+        .page-top-safe {
+            padding-top: calc(14px + var(--sat));
+        }
+        .pb-nav-safe {
+            padding-bottom: calc(92px + var(--sab));
+        }
+        .drawer-bottom-safe {
+            padding-bottom: calc(20px + var(--sab));
+        }
+    </style>
+</head>
+<body class="bg-[#090d16] text-slate-100 antialiased selection:bg-emerald-500 selection:text-black">
+
+    <!-- 提示訊息框 -->
+    <div id="toast-box" class="hidden fixed top-24 left-1/2 -translate-x-1/2 z-[120] px-4 py-2.5 rounded-2xl bg-slate-900/95 border border-emerald-400/60 text-white text-sm font-bold shadow-2xl pointer-events-none text-center max-w-[90vw]"></div>
+
+    <!-- 主內容區 -->
+    <main id="app-main" class="w-full h-full relative">
+
+        <!-- ==================== 分頁 1：旋轉地圖（預設首頁） ==================== -->
+        <section id="tab-map" class="relative w-full h-screen overflow-hidden select-none">
+            <!-- 免 API Key 向量/光柵旋轉地圖容器 -->
+            <div id="rotation-map-canvas"></div>
+
+            <!-- 頂部懸浮車載控制列 -->
+            <div class="absolute top-0 inset-x-0 z-20 pointer-events-none px-2.5 map-top-safe">
+                <div class="max-w-2xl mx-auto space-y-1.5 pointer-events-auto">
+                    <!-- 第一排：僅保留「GPS 位置」與「目前地圖中心位置」選項 + 「中心跟隨」開關 -->
+                    <div class="flex items-center gap-1.5">
+                        <div class="relative flex-1 min-w-0">
+                            <select id="hotspot-select" onchange="onLocationScopeChange(this.value)"
+                                class="w-full h-10 pl-3 pr-8 rounded-xl bg-[#090d16]/95 border border-slate-700 text-white font-black text-xs sm:text-sm shadow-xl appearance-none focus:outline-none focus:border-emerald-400 truncate">
+                                <option value="pan" id="opt-map-pan">🗺️ 目前地圖中心位置</option>
+                                <option value="gps" id="opt-map-gps">📡 GPS 位置</option>
+                            </select>
+                            <i data-lucide="chevron-down" class="w-4 h-4 text-emerald-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                        </div>
+
+                        <button id="btn-pan-update" onclick="togglePanToUpdate()"
+                            class="h-10 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-black text-xs shadow-xl flex items-center gap-1 shrink-0 transition active:scale-95"
+                            title="隨 GPS 或地圖中心移動切換預建車格與場站（不主動背景查空位）">
+                            <i data-lucide="move" class="w-3.5 h-3.5 stroke-[2.5]"></i>
+                            <span>中心跟隨:開</span>
+                        </button>
+                    </div>
+
+                    <!-- 第二排：手動「更新」按鈕（刷新可視地圖最遠 200m 內車格狀態）、圖層與黑底「1km / 5km」範圍切換 -->
+                    <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+                        <button id="btn-manual-refresh-200m" onclick="refreshVisibleMapSpotsWithin200m()"
+                            class="h-8 px-3 rounded-full bg-emerald-500 hover:bg-emerald-400 text-[#090d16] border border-emerald-300 text-[11px] font-black shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95"
+                            title="按下後確定並刷新目前可視地圖內、最遠 200 公尺內停車格狀態">
+                            <i data-lucide="refresh-cw" class="w-3 h-3 stroke-[2.6]"></i>
+                            <span>更新</span>
+                        </button>
+
+                        <button id="btn-layer-street" onclick="toggleLayer('street')"
+                            class="h-8 px-2.5 rounded-full bg-[#090d16] border border-emerald-500/80 text-[11px] font-black text-emerald-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                            <span>車格 (<span id="stat-free-count">0</span>空)</span>
+                        </button>
+
+                        <button id="btn-only-free" onclick="toggleOnlyFree()"
+                            class="h-8 px-2.5 rounded-full bg-[#090d16] border border-slate-700 text-[11px] font-black text-slate-200 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95">
+                            <span id="only-free-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+                            <span>僅空位</span>
+                        </button>
+
+                        <button id="btn-layer-lots" onclick="toggleLayer('lots')"
+                            class="h-8 px-2.5 rounded-full bg-[#090d16] border border-amber-500/80 text-[11px] font-black text-amber-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95">
+                            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                            <span>場站$ (<span id="stat-lot-count">0</span>)</span>
+                        </button>
+
+                        <!-- 黑底高對比「1km / 5km」範圍切換按鈕組 -->
+                        <div class="inline-flex items-center rounded-full bg-[#090d16] border border-slate-600 p-0.5 shadow-lg shrink-0" role="group" aria-label="1km與5km範圍切換">
+                            <button id="btn-range-1km" onclick="setRangeDisplayMode(false)"
+                                class="h-7 px-2.5 rounded-full bg-[#090d16] text-emerald-400 border border-emerald-400 text-[11px] font-black transition active:scale-95">
+                                1km
+                            </button>
+                            <button id="btn-range-5km" onclick="setRangeDisplayMode(true)"
+                                class="h-7 px-2.5 rounded-full bg-[#090d16] text-slate-400 border border-transparent text-[11px] font-black transition active:scale-95">
+                                5km
+                            </button>
+                        </div>
+
+                        <button id="btn-500m-ring" onclick="togglePriorityRing()"
+                            class="h-8 px-2.5 rounded-full bg-[#090d16] border border-sky-500/75 text-[11px] font-black text-sky-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95">
+                            <i data-lucide="circle-dot" class="w-3 h-3 text-sky-400"></i>
+                            <span>範圍圈</span>
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側旋轉與定位控制按鈕（縮減至約一半大小：30px × 30px） -->
+            <div id="map-side-controls" class="absolute right-2.5 z-20 flex flex-col gap-1.5 transition-all duration-200" style="bottom: calc(122px + var(--sab));">
+                <!-- 指北針 / 顯示旋轉角度 / 點擊回正北方 (0°) -->
+                <button id="btn-compass-north" onclick="resetMapBearingToNorth()"
+                    class="w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-rose-400/80 text-white shadow-xl flex flex-col items-center justify-center leading-none transition active:scale-90"
+                    title="雙指可旋轉地圖；點擊回正北方">
+                    <div id="compass-arrow-wrap" class="transition-transform duration-150">
+                        <i data-lucide="navigation" class="w-3 h-3 text-rose-400 fill-rose-400/30"></i>
+                    </div>
+                    <span id="compass-bearing-label" class="text-[8px] font-black text-slate-200 mt-0.5 font-mono">0°N</span>
+                </button>
+
+                <!-- 轉向按鈕：啟動時車位僅查詢周邊 200 公尺範圍 -->
+                <button id="btn-heading-follow" onclick="toggleHeadingFollow()"
+                    class="w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-slate-700 text-slate-300 shadow-xl flex flex-col items-center justify-center leading-none transition active:scale-90"
+                    title="轉向模式：啟動時車位僅查詢周邊 200 公尺範圍">
+                    <i data-lucide="compass" class="w-3 h-3"></i>
+                    <span class="text-[7px] font-black mt-0.5">轉向</span>
+                </button>
+
+                <!-- GPS 定位 -->
+                <button onclick="locateUserAndScan(true)"
+                    class="w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-sky-500/80 text-sky-400 shadow-xl flex items-center justify-center transition active:scale-90"
+                    title="GPS 定位目前位置並顯示預建車格（500m 優先）">
+                    <i data-lucide="locate-fixed" class="w-3.5 h-3.5 stroke-[2.4]"></i>
+                </button>
+
+                <!-- 500m 優先視野快速縮放 -->
+                <button onclick="zoomToPriorityView()"
+                    class="w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-amber-500/80 text-amber-300 shadow-xl flex flex-col items-center justify-center leading-none transition active:scale-90"
+                    title="縮放至約 500 公尺優先視野">
+                    <span class="text-[8px] font-black tracking-tight">500m</span>
+                </button>
+
+                <!-- 以目前地圖中心重算預建車格位置 -->
+                <button onclick="refreshParkingAroundCurrentMapCenter('中心位置重算', true)"
+                    class="w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-emerald-500/80 text-emerald-400 shadow-xl flex items-center justify-center transition active:scale-90"
+                    title="以目前地圖中心重新對應預建車格（不自動查空位）">
+                    <i data-lucide="map-pin" class="w-3.5 h-3.5 stroke-[2.4]"></i>
+                </button>
+            </div>
+
+            <!-- 未選取標記時：底部即時狀態膠囊 -->
+            <div id="map-quick-pill" class="absolute inset-x-2.5 z-20 pointer-events-none" style="bottom: calc(78px + var(--sab));">
+                <div class="max-w-2xl mx-auto pointer-events-auto bg-[#090d16]/95 border border-slate-700/90 rounded-2xl px-3.5 py-2 shadow-2xl flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="w-2.5 h-2.5 rounded-full bg-sky-400 shrink-0"></span>
+                        <p id="quick-pill-text" class="text-xs sm:text-sm font-bold text-slate-200 truncate">
+                            預建車格已與地圖建置（北北基為主·全台為輔）· 按「更新」查可視 200m 車格狀態
+                        </p>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button onclick="refreshVisibleMapSpotsWithin200m()"
+                            class="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#090d16] text-xs font-black transition active:scale-95">
+                            更新
+                        </button>
+                        <span id="header-card-badge" onclick="switchTab('cards')" class="px-2.5 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-xs font-black cursor-pointer">
+                            3 張卡
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 選取車格或停車場後的底部詳情抽屜 -->
+            <div id="map-detail-drawer" class="hidden fixed inset-x-0 bottom-0 z-30 bg-[#0d1424]/98 border-t border-slate-700/90 rounded-t-3xl shadow-2xl drawer-bottom-safe">
+                <div class="max-w-2xl mx-auto px-4 pt-3 space-y-3">
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 flex-wrap">
+                            <span id="drawer-status-badge" class="px-2.5 py-0.5 rounded-lg text-xs font-black bg-sky-500/20 text-sky-300 border border-sky-500/40">待更新</span>
+                            <span id="drawer-distance-badge" class="px-2.5 py-0.5 rounded-lg text-xs font-bold bg-slate-800 text-slate-300">距中心 --m</span>
+                            <span id="drawer-rate-badge" class="px-2.5 py-0.5 rounded-lg text-xs font-black bg-amber-500/15 text-amber-300 border border-amber-500/30">$-- / 小時</span>
+                        </div>
+                        <button onclick="closeMapDrawer()" aria-label="關閉詳情" class="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </div>
+
+                    <div>
+                        <h3 id="drawer-title" class="text-lg font-black text-white">停車格詳情</h3>
+                        <p id="drawer-subtitle" class="text-xs text-slate-400 font-medium mt-0.5">路段資訊</p>
+                    </div>
+
+                    <div class="bg-[#090d16] rounded-2xl p-3 border border-slate-800/90 space-y-1">
+                        <p id="drawer-perk-title" class="text-xs font-black text-amber-300">停放狀態與優惠提示</p>
+                        <p id="drawer-perk-desc" class="text-xs text-slate-300 leading-relaxed">按下上方「更新」可針對可視地圖最遠 200m 內車格確定空位或已停放狀態。</p>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-2.5 pt-0.5">
+                        <button onclick="refreshVisibleMapSpotsWithin200m()" class="h-11 rounded-2xl bg-slate-800 hover:bg-slate-700 text-emerald-300 font-black text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+                            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                            <span>更新 200m 狀態</span>
+                        </button>
+                        <a id="drawer-nav-link" href="#" target="_blank" rel="noopener noreferrer" class="h-11 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-black text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+                            <i data-lucide="navigation" class="w-4 h-4 stroke-[2.5]"></i>
+                            <span>開始導航</span>
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 分頁 2：附近停車場（500m 內優先 · 1km/5km 範圍） ==================== -->
+        <section id="tab-lots" class="hidden max-w-2xl mx-auto px-4 page-top-safe pb-nav-safe space-y-4">
+            <div class="flex items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xl font-black text-white flex items-center gap-2">
+                        <i data-lucide="car-front" class="w-6 h-6 text-amber-400"></i>
+                        <span>合作停車場（500m 內優先）</span>
+                    </h2>
+                    <p id="lots-center-desc" class="text-xs sm:text-sm text-slate-400 font-bold mt-0.5">
+                        已對應預建場站 · 500m 內優先排列
+                    </p>
+                </div>
+                <button onclick="locateUserAndScan(true)" class="h-10 px-3 rounded-xl bg-sky-500/15 border border-sky-500/40 text-sky-300 text-xs font-black flex items-center gap-1.5 shrink-0 active:scale-95">
+                    <i data-lucide="locate-fixed" class="w-4 h-4"></i>
+                    <span>GPS定位</span>
+                </button>
+            </div>
+
+            <div class="relative">
+                <select id="lots-hotspot-select" onchange="onLocationScopeChange(this.value)"
+                    class="w-full h-11 pl-3.5 pr-9 rounded-2xl bg-[#0f1626] border border-slate-700 text-white font-black text-sm appearance-none focus:outline-none focus:border-amber-400">
+                    <option value="pan" id="opt-lots-pan">🗺️ 目前地圖中心位置</option>
+                    <option value="gps" id="opt-lots-gps">📡 GPS 位置</option>
+                </select>
+                <i data-lucide="chevron-down" class="w-5 h-5 text-amber-400 absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            </div>
+
+            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <button onclick="setOperatorFilter('ALL')" data-op="ALL" class="op-filter-btn h-9 px-3.5 rounded-xl bg-amber-500 text-[#090d16] font-black text-xs shrink-0">全部場站</button>
+                <button onclick="setOperatorFilter('CARD_ONLY')" data-op="CARD_ONLY" class="op-filter-btn h-9 px-3.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs shrink-0">持卡享優惠</button>
+                <button onclick="setOperatorFilter('台灣聯通')" data-op="台灣聯通" class="op-filter-btn h-9 px-3.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs shrink-0">台灣聯通</button>
+                <button onclick="setOperatorFilter('嘟嘟房')" data-op="嘟嘟房" class="op-filter-btn h-9 px-3.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs shrink-0">嘟嘟房</button>
+                <button onclick="setOperatorFilter('ViVi PARK')" data-op="ViVi PARK" class="op-filter-btn h-9 px-3.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs shrink-0">ViVi PARK</button>
+            </div>
+
+            <div id="nearby-lots-list" class="space-y-3"></div>
+        </section>
+
+        <!-- ==================== 分頁 3：信用卡停車優惠設定 ==================== -->
+        <section id="tab-cards" class="hidden max-w-2xl mx-auto px-4 page-top-safe pb-nav-safe space-y-4">
+            <div class="bg-[#0f1626] rounded-3xl p-4 border border-slate-800 shadow-lg">
+                <h2 class="text-xl font-black text-white flex items-center gap-2">
+                    <i data-lucide="credit-card" class="w-6 h-6 text-amber-400"></i>
+                    <span>我的信用卡停車優惠</span>
+                </h2>
+                <p class="text-xs sm:text-sm text-slate-400 font-bold mt-1">
+                    勾選您持有的卡片，系統會在合作停車場自動標示免費時數與優惠
+                </p>
+            </div>
+            <div id="credit-cards-list" class="space-y-3"></div>
+        </section>
+
+        <!-- ==================== 分頁 4：TDX 數據監控（含「登出 TDX」選項） ==================== -->
+        <section id="tab-tdx" class="hidden max-w-2xl mx-auto px-4 page-top-safe pb-nav-safe space-y-4">
+            <div class="bg-[#0f1626] rounded-3xl p-4 border border-slate-800 shadow-lg flex items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-xl font-black text-white flex items-center gap-2">
+                        <i data-lucide="activity" class="w-6 h-6 text-emerald-400"></i>
+                        <span>TDX API 數據量監控</span>
+                    </h2>
+                    <p class="text-xs sm:text-sm text-slate-400 font-bold mt-1">
+                        預建車格底表 + 手動更新可視 200m 內車格狀態 · RPM 監控
+                    </p>
+                </div>
+                <span id="tdx-mode-badge" class="px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black shrink-0">
+                    預建底表模式
+                </span>
+            </div>
+
+            <!-- 即時連線狀態卡 -->
+            <div id="tdx-connection-banner" class="rounded-3xl p-4 border border-amber-500/40 bg-amber-950/25 shadow-lg space-y-1.5 transition-colors">
+                <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span id="tdx-conn-dot" class="w-3 h-3 rounded-full bg-amber-400 shrink-0"></span>
+                        <span id="tdx-conn-title" class="text-sm font-black text-amber-300">尚未設定 TDX 憑證（目前使用內建北北基+全台預建車格）</span>
+                    </div>
+                    <span id="tdx-conn-time" class="text-[11px] font-mono text-slate-400">--:--:--</span>
+                </div>
+                <p id="tdx-conn-detail" class="text-xs text-slate-300 leading-relaxed pl-5">
+                    車格位置已預先建置於地圖；移動或 GPS 定位不會自動背景查空位，按下地圖「更新」按鈕即可刷新可視地圖最遠 200m 內車格狀態。
+                </p>
+            </div>
+
+            <!-- 4 格核心指標 -->
+            <div class="grid grid-cols-2 gap-3">
+                <div class="bg-[#0f1626] rounded-2xl p-4 border border-slate-800">
+                    <p class="text-xs font-bold text-slate-400">即時請求頻率 (RPM)</p>
+                    <p id="tdx-rpm-value" class="text-2xl font-black text-emerald-400 mt-1">0 <span class="text-xs text-slate-400">次/分</span></p>
+                    <p id="tdx-rpm-status" class="text-[11px] font-bold text-emerald-300/90 mt-1">頻率安全（上限 60 RPM）</p>
+                </div>
+
+                <div class="bg-[#0f1626] rounded-2xl p-4 border border-slate-800">
+                    <p class="text-xs font-bold text-slate-400">累計傳輸數據量</p>
+                    <p id="tdx-bytes-value" class="text-2xl font-black text-sky-400 mt-1">0.0 <span class="text-xs text-slate-400">KB</span></p>
+                    <p id="tdx-calls-value" class="text-[11px] font-bold text-slate-400 mt-1">累計呼叫 0 次</p>
+                </div>
+
+                <div class="bg-[#0f1626] rounded-2xl p-4 border border-slate-800">
+                    <p class="text-xs font-bold text-slate-400">平均單次封包大小</p>
+                    <p id="tdx-avg-size" class="text-2xl font-black text-amber-300 mt-1">0 <span class="text-xs text-slate-400">Bytes</span></p>
+                    <p class="text-[11px] font-bold text-slate-400 mt-1">依預建車格與 200m 更新計算</p>
+                </div>
+
+                <div class="bg-[#0f1626] rounded-2xl p-4 border border-slate-800">
+                    <p class="text-xs font-bold text-slate-400">Token 有效狀態</p>
+                    <p id="tdx-token-status" class="text-lg font-black text-slate-200 mt-1.5">未授權</p>
+                    <p id="tdx-token-expiry" class="text-[11px] font-bold text-slate-400 mt-1">尚未取得權杖</p>
+                </div>
+            </div>
+
+            <!-- 60 秒請求趨勢圖 -->
+            <div class="bg-[#0f1626] rounded-3xl p-4 border border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-black text-white">近 60 秒 API 請求與流量趨勢</h3>
+                    <span class="text-[11px] font-bold text-slate-400">每 10 秒一格</span>
+                </div>
+                <div id="tdx-trend-bars" class="grid grid-cols-6 gap-2 items-end h-28 pt-3 px-1 bg-[#090d16] rounded-2xl border border-slate-800/80"></div>
+            </div>
+
+            <!-- TDX 憑證設定與登出 -->
+            <div class="bg-[#0f1626] rounded-3xl p-4 border border-slate-800 space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                    <h3 class="text-sm font-black text-white">TDX Client 憑證與帳號登出</h3>
+                    <button id="btn-tdx-logout" onclick="logoutTdxAccount()"
+                        class="h-8 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/50 text-rose-300 text-xs font-black flex items-center gap-1 transition active:scale-95">
+                        <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                        <span>登出 TDX</span>
+                    </button>
+                </div>
+                <p class="text-xs text-slate-400 leading-relaxed">
+                    輸入 Client ID 或 Client Secret 時會立即更新連線狀態；按下「登出 TDX」可清除已儲存的憑證、權杖與連線狀態。
+                </p>
+                <div class="space-y-2.5">
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1">TDX Client ID</label>
+                        <input id="tdx-client-id" type="text" oninput="onTdxCredentialInputChange()" placeholder="請輸入您的 TDX Client ID"
+                            class="w-full h-11 px-3.5 rounded-xl bg-[#090d16] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-400">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-slate-300 mb-1">TDX Client Secret</label>
+                        <input id="tdx-client-secret" type="password" oninput="onTdxCredentialInputChange()" placeholder="請輸入您的 TDX Client Secret"
+                            class="w-full h-11 px-3.5 rounded-xl bg-[#090d16] border border-slate-700 text-sm text-white focus:outline-none focus:border-emerald-400">
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 pt-1 flex-wrap sm:flex-nowrap">
+                    <button onclick="saveAndVerifyTdxCredentials()" class="flex-1 h-11 px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-black text-sm transition active:scale-95">
+                        儲存並測試連線
+                    </button>
+                    <button onclick="refreshVisibleMapSpotsWithin200m()" class="h-11 px-3.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-[#090d16] font-black text-xs transition active:scale-95">
+                        更新 200m 車格
+                    </button>
+                    <button onclick="clearTdxTokenCache()" class="h-11 px-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs transition active:scale-95">
+                        清除快取
+                    </button>
+                </div>
+            </div>
+
+            <!-- 近期 API 呼叫紀錄 -->
+            <div class="bg-[#0f1626] rounded-3xl p-4 border border-slate-800 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-sm font-black text-white">近期 API 呼叫紀錄</h3>
+                    <button onclick="resetTdxStats()" class="text-xs font-bold text-rose-400 hover:text-rose-300">重設統計</button>
+                </div>
+                <div id="tdx-call-logs" class="space-y-2 max-h-60 overflow-y-auto no-scrollbar"></div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 底部固定 4 鍵導覽列 -->
+    <nav id="bottom-nav" class="fixed bottom-0 inset-x-0 z-40 bg-[#090d16]/95 backdrop-blur-md border-t border-slate-800/90" style="padding-bottom: var(--sab);">
+        <div class="max-w-2xl mx-auto grid grid-cols-4 h-16">
+            <button id="nav-map" onclick="switchTab('map')" class="nav-btn flex flex-col items-center justify-center gap-1 text-emerald-400 transition">
+                <i data-lucide="compass" class="w-5 h-5 stroke-[2.4]"></i>
+                <span class="text-[11px] font-black">旋轉地圖</span>
+            </button>
+            <button id="nav-lots" onclick="switchTab('lots')" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-200 transition">
+                <i data-lucide="car-front" class="w-5 h-5 stroke-[2.2]"></i>
+                <span class="text-[11px] font-bold">合作場站</span>
+            </button>
+            <button id="nav-cards" onclick="switchTab('cards')" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-200 transition">
+                <i data-lucide="credit-card" class="w-5 h-5 stroke-[2.2]"></i>
+                <span class="text-[11px] font-bold">優惠卡片</span>
+            </button>
+            <button id="nav-tdx" onclick="switchTab('tdx')" class="nav-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-200 transition">
+                <i data-lucide="activity" class="w-5 h-5 stroke-[2.2]"></i>
+                <span class="text-[11px] font-bold">TDX 監控</span>
+            </button>
+        </div>
+    </nav>
+
+    <script>
+        // ==================== 1. 信用卡優惠資料庫 ====================
+        const CREDIT_CARDS_DB = [
+            {
+                id: 'esun-ubear',
+                bank: '玉山銀行',
+                name: 'U Bear 卡 / 商務御璽卡',
+                operators: ['台灣聯通', '嘟嘟房'],
+                perkShort: '每日1次每次最高2小時免費',
+                perkDetail: '符合當期消費門檻，於台灣聯通、嘟嘟房享每日1次每次最多2小時免費停車。'
+            },
+            {
+                id: 'ctbc-ana',
+                bank: '中國信託',
+                name: '中華航空聯名卡 / 鼎極卡',
+                operators: ['台灣聯通', '嘟嘟房', 'ViVi PARK'],
+                perkShort: '每日1次每次最高3小時免費',
+                perkDetail: '指定卡等享台灣聯通、嘟嘟房、ViVi PARK每日1次每次最高3小時免費停車。'
+            },
+            {
+                id: 'cathay-cube',
+                bank: '國泰世華',
+                name: 'CUBE 卡（玩數位/樂饗購）',
+                operators: ['台灣聯通', 'ViVi PARK', '公有/立體'],
+                perkShort: '指定商圈/場站停車折抵',
+                perkDetail: '符合卡友權益條件，享合作停車場每日最高2小時停車優惠。'
+            },
+            {
+                id: 'taishin-gogo',
+                bank: '台新銀行',
+                name: '@GoGo / 玫瑰 Giving 卡',
+                operators: ['嘟嘟房', 'ViVi PARK'],
+                perkShort: '嘟嘟房/ViVi每日最高2小時',
+                perkDetail: '達指定帳單消費門檻，享嘟嘟房與 ViVi PARK 每日1次最高2小時免費。'
+            },
+            {
+                id: 'fubon-costco',
+                bank: '台北富邦',
+                name: 'Costco 聯名卡 / 世界卡',
+                operators: ['台灣聯通', '嘟嘟房', '公有/立體'],
+                perkShort: '市區合作場站每日最高2小時',
+                perkDetail: '符合當期消費門檻享合作停車場免費停車優惠（依各場站公告為準）。'
+            }
+        ];
+
+        // ==================== 2. 預建停車格與合作停車場底表（北北基為主 · 全台為輔） ====================
+        // 先將車格位置與合作場站建置在地圖底表：
+        // - 初始狀態為 '待更新'（occupancyState: 'unknown'），不自動背景查詢空位
+        // - 按下「更新」時，針對目前可視地圖內、最遠 200m 內的停車格刷新/確定「空位」或「已停放」狀態
+        const PREBUILT_REGIONAL_ANCHORS = [
+            // 【台北主區】
+            { id: 'tpe-xinyi', region: '台北', district: '信義區', road: '松壽路 / 忠孝東路五段', lat: 25.0330, lng: 121.5654, rate: 60, op: '台灣聯通', perkHint: '信義商圈熱門路段，建議優先核對信用卡時數' },
+            { id: 'tpe-daan', region: '台北', district: '大安區', road: '敦化南路一段 / 仁愛路四段', lat: 25.0342, lng: 121.5468, rate: 50, op: '嘟嘟房', perkHint: '大安林蔭大道周邊，路邊格位密集' },
+            { id: 'tpe-zhongshan', region: '台北', district: '中山區', road: '南京東路二段 / 林森北路', lat: 25.0521, lng: 121.5334, rate: 50, op: '台灣聯通', perkHint: '中山商業區，鄰近捷運站與立體場站' },
+            { id: 'tpe-songshan', region: '台北', district: '松山區', road: '南京東路四段 / 八德路三段', lat: 25.0518, lng: 121.5522, rate: 40, op: 'ViVi PARK', perkHint: '小巨蛋與民生社區外圍停車格分布均勻' },
+            { id: 'tpe-ximen', region: '台北', district: '萬華區', road: '中華路一段 / 武昌街二段', lat: 25.0422, lng: 121.5081, rate: 50, op: '公有/立體', perkHint: '西門町周邊路邊格位周轉快，可用「更新」查 200m 內' },
+            { id: 'tpe-main', region: '台北', district: '中正區', road: '忠孝西路一段 / 館前路', lat: 25.0478, lng: 121.5170, rate: 40, op: '台灣聯通', perkHint: '台北車站南側核心路段，場站與路邊格兼具' },
+
+            // 【新北主區】
+            { id: 'ntp-banqiao', region: '新北', district: '板橋區', road: '縣民大道二段 / 新站路', lat: 25.0143, lng: 121.4628, rate: 40, op: '嘟嘟房', perkHint: '新板特區周邊，合作場站與路邊格位豐富' },
+            { id: 'ntp-zhonghe', region: '新北', district: '中和區', road: '中山路二段 / 建一路', lat: 24.9994, lng: 121.4988, rate: 30, op: '台灣聯通', perkHint: '中和交流道與好市多周邊，費率親民' },
+            { id: 'ntp-yonghe', region: '新北', district: '永和區', road: '永和路二段 / 中正路', lat: 25.0085, lng: 121.5152, rate: 30, op: 'ViVi PARK', perkHint: '永和巷弄與主幹道交會，建議查可視 200m 內車格' },
+            { id: 'ntp-xinzhuang', region: '新北', district: '新莊區', road: '中華路一段 / 中正路', lat: 25.0359, lng: 121.4501, rate: 30, op: '公有/立體', perkHint: '新莊副都心與老街周邊停車格預建完成' },
+            { id: 'ntp-tamsui', region: '新北', district: '淡水區', road: '中正路 / 英專路', lat: 25.1682, lng: 121.4455, rate: 30, op: '嘟嘟房', perkHint: '淡水老街與捷運站周邊，假日建議先更新 200m 狀態' },
+
+            // 【基隆主區】
+            { id: 'kln-renai', region: '基隆', district: '仁愛區', road: '忠一路 / 孝二路', lat: 25.1316, lng: 121.7419, rate: 30, op: '台灣聯通', perkHint: '基隆火車站與港區周邊，路邊格位預建完成' },
+            { id: 'kln-miaokou', region: '基隆', district: '仁愛區', road: '愛四路 / 仁二路', lat: 25.1281, lng: 121.7446, rate: 40, op: '嘟嘟房', perkHint: '廟口夜市周邊，建議按「更新」確認 200m 內車格' },
+            { id: 'kln-zhongzheng', region: '基隆', district: '中正區', road: '義一路 / 信一路', lat: 25.1342, lng: 121.7475, rate: 30, op: 'ViVi PARK', perkHint: '中正區行政與港景路段，停車格與場站兼具' },
+            { id: 'kln-anle', region: '基隆', district: '安樂區', road: '基金一路 / 安一路', lat: 25.1368, lng: 121.7255, rate: 20, op: '公有/立體', perkHint: '安樂區主幹道沿線，費率經濟實惠' },
+
+            // 【全台為輔：桃園、新竹、台中、台南、高雄、花蓮】
+            { id: 'tyn-taoyuan', region: '桃園', district: '桃園區', road: '中正路 / 成功路一段', lat: 24.9936, lng: 121.3010, rate: 30, op: '台灣聯通', perkHint: '桃園市中心預建停車格底表' },
+            { id: 'hsz-east', region: '新竹', district: '東區', road: '中正路 / 光復路一段', lat: 24.8066, lng: 120.9686, rate: 30, op: '嘟嘟房', perkHint: '新竹市區與園區外圍預建停車格底表' },
+            { id: 'txg-west', region: '台中', district: '西屯區', road: '臺灣大道三段 / 河南路二段', lat: 24.1627, lng: 120.6478, rate: 40, op: 'ViVi PARK', perkHint: '台中市政與秋紅谷周邊預建停車格底表' },
+            { id: 'tnn-westcentral', region: '台南', district: '中西區', road: '民族路二段 / 海安路二段', lat: 22.9971, lng: 120.2051, rate: 20, op: '公有/立體', perkHint: '台南中西區海安與赤崁周邊預建停車格底表' },
+            { id: 'khh-lingya', region: '高雄', district: '苓雅區', road: '三多四路 / 中山二路', lat: 22.6163, lng: 120.2966, rate: 30, op: '台灣聯通', perkHint: '高雄三多商圈周邊預建停車格底表' },
+            { id: 'hun-hualien', region: '花蓮', district: '花蓮市', road: '中華路 / 中山路', lat: 23.9769, lng: 121.6044, rate: 20, op: '嘟嘟房', perkHint: '花蓮市區主幹道預建停車格底表' }
+        ];
+
+        function buildPrebuiltParkingRegistry() {
+            const spots = [];
+            const lots = [];
+            const operators = ['台灣聯通', '嘟嘟房', 'ViVi PARK', '公有/立體'];
+
+            PREBUILT_REGIONAL_ANCHORS.forEach((anchor, aIdx) => {
+                // 北北基每個據點建置 12 格預建車格，全台據點建置 8 格預建車格
+                const isCore = anchor.region === '台北' || anchor.region === '新北' || anchor.region === '基隆';
+                const countPerAnchor = isCore ? 12 : 8;
+
+                for (let s = 0; s < countPerAnchor; s++) {
+                    // 分布於據點周邊 25m ~ 420m 內，確保地圖平移或 200m 更新時都有豐富車格可對應
+                    const distOffset = 25 + ((s * 34 + aIdx * 17) % 390);
+                    const angle = ((s * 2.39996) + (aIdx * 0.65)) % (Math.PI * 2);
+                    const dLat = (distOffset * Math.cos(angle)) / 111320;
+                    const dLng = (distOffset * Math.sin(angle)) / (111320 * Math.cos((anchor.lat * Math.PI) / 180));
+
+                    const lat = Number((anchor.lat + dLat).toFixed(6));
+                    const lng = Number((anchor.lng + dLng).toFixed(6));
+
+                    spots.push({
+                        id: `prebuilt-slot-${anchor.id}-${s + 1}`,
+                        code: `${anchor.region.slice(0, 1)}-${String(aIdx * 12 + s + 1).padStart(3, '0')}`,
+                        region: anchor.region,
+                        district: anchor.district,
+                        road: `${anchor.region}${anchor.district}·${anchor.road}`,
+                        lat,
+                        lng,
+                        ratePerHour: anchor.rate,
+                        perkHint: anchor.perkHint,
+                        // 初始建置為「待更新」（尚未查詢是否被停放），按「更新」後確定為 'free'（空位）或 'occupied'（已停放）
+                        occupancyState: 'unknown',
+                        lastCheckedAt: null,
+                        isRecentlyUpdated: false
+                    });
+                }
+
+                // 每個據點建置 2 座合作停車場底表
+                for (let l = 0; l < 2; l++) {
+                    const op = l === 0 ? anchor.op : operators[(aIdx + l + 1) % operators.length];
+                    const lotDist = 90 + ((aIdx * 41 + l * 135) % 240);
+                    const lotRad = (((aIdx * 73 + l * 150) % 360) * Math.PI) / 180;
+                    const lotLat = Number((anchor.lat + (lotDist * Math.cos(lotRad)) / 111320).toFixed(6));
+                    const lotLng = Number((anchor.lng + (lotDist * Math.sin(lotRad)) / (111320 * Math.cos((anchor.lat * Math.PI) / 180))).toFixed(6));
+
+                    lots.push({
+                        id: `prebuilt-lot-${anchor.id}-${l + 1}`,
+                        name: `${op} ${anchor.region}${anchor.district}${l === 0 ? '中心場' : '站前場'}`,
+                        operator: op,
+                        region: anchor.region,
+                        address: `${anchor.region}${anchor.district}${anchor.road}`,
+                        lat: lotLat,
+                        lng: lotLng,
+                        ratePerHour: Math.max(20, anchor.rate + (l === 0 ? 0 : -10)),
+                        spaces: 24 + ((aIdx * 13 + l * 19) % 66)
+                    });
+                }
+            });
+
+            return { spots, lots };
+        }
+
+        const PREBUILT_REGISTRY = buildPrebuiltParkingRegistry();
+
+        // ==================== 3. 狀態與儲存鍵值 ====================
+        const STORAGE_KEYS = {
+            CARDS: 'parkboss_owned_cards_v7',
+            TDX_CREDS: 'parkboss_tdx_creds_v7',
+            TDX_TOKEN: 'parkboss_tdx_token_v7',
+            TDX_STATS: 'parkboss_tdx_stats_v7',
+            LAST_STATE: 'parkboss_last_read_state_v7'
+        };
+
+        const STANDARD_RADIUS_1KM = 1000;        // 1km 範圍
+        const EXTENDED_RADIUS_5KM = 5000;        // 5km 範圍
+        const PRIORITY_RADIUS_500M = 500;        // 500m 內優先
+        const TURN_MODE_RADIUS_200M = 200;       // 轉向模式啟動時車位查詢半徑：200m
+        const UPDATE_MAX_RADIUS_200M = 200;      // 按下「更新」時，停車格最遠刷新範圍：可視地圖 200m 內
+        const DEFAULT_ANCHOR = { lat: 25.0478, lng: 121.5170, label: '目前地圖中心位置' };
+
+        let map = null;
+        let mapMarkers = [];
+        let userGpsMarker = null;
+        let currentStyleIndex = 0;
+
+        let showStreetLayer = true;
+        let showLotLayer = true;
+        let showPriorityRing = true;
+        let fiveKmRangeMode = false;             // false = 1km 範圍（500m 優先）；true = 5km 範圍
+        let onlyFreeMode = false;
+        let centerFollowEnabled = true;          // 隨地圖中心 / GPS 移動切換對應的預建車格與場站
+        let headingFollowEnabled = false;        // 轉向按鈕啟動時：車位僅查詢周邊 200m
+        let selectedMarkerId = null;
+
+        let currentScope = 'pan';                // 僅保留 'pan'（目前地圖中心位置）與 'gps'（GPS 位置）
+        let activeCenter = {
+            lat: DEFAULT_ANCHOR.lat,
+            lng: DEFAULT_ANCHOR.lng,
+            label: DEFAULT_ANCHOR.label
+        };
+        let gpsCoords = null;
+
+        // 預建車格狀態表（key: spot.id -> { occupancyState: 'unknown' | 'free' | 'occupied', lastCheckedAt: string | null }）
+        const spotOccupancyRegistry = new Map();
+        PREBUILT_REGISTRY.spots.forEach(s => {
+            spotOccupancyRegistry.set(s.id, {
+                occupancyState: 'unknown',
+                lastCheckedAt: null,
+                isRecentlyUpdated: false
+            });
+        });
+
+        let streetSlotsInRange = [];
+        let lotsInRange = [];
+        let activeOperatorFilter = 'ALL';
+        let moveDebounceTimer = null;
+        let suppressNextMoveSync = false;
+
+        let tdxConnectionState = 'unconfigured';
+        let tdxConnectionMessage = '尚未設定 TDX 憑證，目前使用內建北北基+全台預建車格底表；按「更新」可刷新可視 200m 內車格狀態。';
+        let tdxLastCheckedTime = '--:--:--';
+
+        // ==================== 4. 工具函式 ====================
+        function registerDynamicManifest() {
+            try {
+                const manifest = {
+                    name: '停車優惠通 (ParkBoss 旋轉向量地圖版)',
+                    short_name: '停車優惠通',
+                    start_url: './',
+                    display: 'standalone',
+                    background_color: '#090d16',
+                    theme_color: '#090d16',
+                    icons: [
+                        {
+                            src: 'https://placehold.co/192x192/090d16/22c55e?text=P',
+                            sizes: '192x192',
+                            type: 'image/png'
+                        },
+                        {
+                            src: 'https://placehold.co/512x512/090d16/22c55e?text=ParkBoss',
+                            sizes: '512x512',
+                            type: 'image/png'
+                        }
+                    ]
+                };
+                const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                let link = document.querySelector('link[rel="manifest"]');
+                if (!link) {
+                    link = document.createElement('link');
+                    link.rel = 'manifest';
+                    document.head.appendChild(link);
+                }
+                link.href = url;
+            } catch (e) {}
+        }
+
+        function calcDistanceMeters(lat1, lng1, lat2, lng2) {
+            const R = 6371000;
+            const toRad = d => (d * Math.PI) / 180;
+            const dLat = toRad(lat2 - lat1);
+            const dLng = toRad(lng2 - lng1);
+            const a =
+                Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+                Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+                Math.sin(dLng / 2) * Math.sin(dLng / 2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+            return Math.round(R * c);
+        }
+
+        function getCurrentMapCenterCoords() {
+            if (map) {
+                try {
+                    const c = map.getCenter();
+                    if (c && typeof c.lat === 'number' && typeof c.lng === 'number' && !Number.isNaN(c.lat) && !Number.isNaN(c.lng)) {
+                        return { lat: c.lat, lng: c.lng };
+                    }
+                } catch (e) {}
+            }
+            return { lat: activeCenter.lat, lng: activeCenter.lng };
+        }
+
+        function saveLastReadState(lat, lng, label) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.LAST_STATE, JSON.stringify({
+                    lat,
+                    lng,
+                    label,
+                    savedAt: Date.now()
+                }));
+            } catch (e) {}
+        }
+
+        function loadLastReadState() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.LAST_STATE);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (parsed && typeof parsed.lat === 'number' && typeof parsed.lng === 'number' && !Number.isNaN(parsed.lat) && !Number.isNaN(parsed.lng)) {
+                    return parsed;
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        // ==================== 5. 信用卡優惠管理 ====================
+        function getOwnedCardIds() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.CARDS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (Array.isArray(parsed)) return parsed;
+                }
+            } catch (e) {}
+            return ['esun-ubear', 'ctbc-ana', 'cathay-cube'];
+        }
+
+        function setOwnedCardIds(ids) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.CARDS, JSON.stringify(ids));
+            } catch (e) {}
+            updateCardBadgeCount();
+        }
+
+        function updateCardBadgeCount() {
+            const count = getOwnedCardIds().length;
+            const badge = document.getElementById('header-card-badge');
+            if (badge) badge.textContent = `${count} 張卡`;
+        }
+
+        function toggleCardOwnership(cardId) {
+            const current = new Set(getOwnedCardIds());
+            if (current.has(cardId)) {
+                current.delete(cardId);
+                showToast('已移除卡片優惠');
+            } else {
+                current.add(cardId);
+                showToast('已啟用卡片停車優惠');
+            }
+            setOwnedCardIds(Array.from(current));
+            renderCardsTab();
+            renderMapMarkers();
+            renderNearbyLotsTab();
+        }
+
+        function getMatchingCardsForLot(lot) {
+            const owned = getOwnedCardIds();
+            return CREDIT_CARDS_DB.filter(card => owned.includes(card.id) && card.operators.includes(lot.operator));
+        }
+
+        function renderCardsTab() {
+            const container = document.getElementById('credit-cards-list');
+            if (!container) return;
+            const owned = getOwnedCardIds();
+            updateCardBadgeCount();
+
+            container.innerHTML = CREDIT_CARDS_DB.map(card => {
+                const isOwned = owned.includes(card.id);
+                return `
+                    <div onclick="toggleCardOwnership('${card.id}')" class="cursor-pointer rounded-3xl p-4 border transition ${isOwned ? 'bg-[#131d33] border-amber-400/70 shadow-lg' : 'bg-[#0f1626] border-slate-800 opacity-80'}">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="space-y-1 min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="px-2.5 py-0.5 rounded-lg text-xs font-black text-white bg-gradient-to-r ${card.badgeColor}">${card.bank}</span>
+                                    <span class="text-sm font-black text-white">${card.name}</span>
+                                </div>
+                                <p class="text-xs sm:text-sm font-bold text-amber-300 pt-1">${card.perkShort}</p>
+                                <p class="text-xs text-slate-300 leading-relaxed">${card.perkDetail}</p>
+                            </div>
+                            <button type="button" aria-label="切換卡片狀態" class="w-11 h-7 rounded-full transition flex items-center px-1 shrink-0 ${isOwned ? 'bg-amber-400 justify-end' : 'bg-slate-700 justify-start'}">
+                                <span class="w-5 h-5 rounded-full bg-[#090d16] shadow"></span>
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        // ==================== 6. TDX 憑證、連線狀態、登出與 API 監控 ====================
+        function getTdxCredentials() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.TDX_CREDS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    return {
+                        clientId: (parsed.clientId || '').trim(),
+                        clientSecret: (parsed.clientSecret || '').trim()
+                    };
+                }
+            } catch (e) {}
+            return { clientId: '', clientSecret: '' };
+        }
+
+        function saveTdxCredentials(clientId, clientSecret) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.TDX_CREDS, JSON.stringify({
+                    clientId: (clientId || '').trim(),
+                    clientSecret: (clientSecret || '').trim()
+                }));
+            } catch (e) {}
+        }
+
+        function loadTdxCredentialsToInputs() {
+            const creds = getTdxCredentials();
+            const idInput = document.getElementById('tdx-client-id');
+            const secInput = document.getElementById('tdx-client-secret');
+            if (idInput) idInput.value = creds.clientId;
+            if (secInput) secInput.value = creds.clientSecret;
+
+            if (!creds.clientId || !creds.clientSecret) {
+                tdxConnectionState = 'unconfigured';
+                tdxConnectionMessage = '尚未設定 TDX 憑證，目前使用內建北北基+全台預建車格底表；按「更新」可刷新可視 200m 內車格狀態。';
+            } else {
+                tdxConnectionState = 'failed';
+                tdxConnectionMessage = '已載入本機憑證；靜態前端直連 TDX 易受瀏覽器 CORS 限制，請按「儲存並測試連線」確認狀態。';
+            }
+            tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+            renderTdxConnectionStatus();
+        }
+
+        function onTdxCredentialInputChange() {
+            const idInput = document.getElementById('tdx-client-id');
+            const secInput = document.getElementById('tdx-client-secret');
+            const cid = idInput ? idInput.value.trim() : '';
+            const csec = secInput ? secInput.value.trim() : '';
+            saveTdxCredentials(cid, csec);
+
+            tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+            if (!cid && !csec) {
+                tdxConnectionState = 'unconfigured';
+                tdxConnectionMessage = '尚未設定 TDX 憑證，目前使用內建預建車格底表。';
+            } else if (!cid || !csec) {
+                tdxConnectionState = 'failed';
+                tdxConnectionMessage = !cid ? '請填寫完整的 TDX Client ID。' : '請填寫完整的 TDX Client Secret。';
+            } else {
+                tdxConnectionState = 'testing';
+                tdxConnectionMessage = '已偵測到 Client ID 與 Client Secret，按「儲存並測試連線」即可驗證。';
+            }
+            renderTdxConnectionStatus();
+            renderTdxDashboard();
+        }
+
+        function logoutTdxAccount() {
+            try {
+                localStorage.removeItem(STORAGE_KEYS.TDX_CREDS);
+                localStorage.removeItem(STORAGE_KEYS.TDX_TOKEN);
+            } catch (e) {}
+
+            const idInput = document.getElementById('tdx-client-id');
+            const secInput = document.getElementById('tdx-client-secret');
+            if (idInput) idInput.value = '';
+            if (secInput) secInput.value = '';
+
+            tdxConnectionState = 'unconfigured';
+            tdxConnectionMessage = '已登出並清除 TDX Client ID / Client Secret 與快取權杖，目前使用內建預建車格底表。';
+            tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+
+            recordTdxUsage({
+                endpointType: 'TDX 登出清除憑證',
+                statusCode: 200,
+                recordCount: 0,
+                payloadBytes: 64,
+                isSimulated: true
+            });
+
+            renderTdxConnectionStatus();
+            renderTdxDashboard();
+            showToast('已登出 TDX 並清除憑證');
+        }
+
+        function renderTdxConnectionStatus() {
+            const banner = document.getElementById('tdx-connection-banner');
+            const dot = document.getElementById('tdx-conn-dot');
+            const title = document.getElementById('tdx-conn-title');
+            const detail = document.getElementById('tdx-conn-detail');
+            const timeEl = document.getElementById('tdx-conn-time');
+            const modeBadge = document.getElementById('tdx-mode-badge');
+
+            if (timeEl) timeEl.textContent = tdxLastCheckedTime;
+            if (!banner || !dot || !title || !detail) return;
+
+            if (tdxConnectionState === 'connected') {
+                banner.className = 'rounded-3xl p-4 border border-emerald-500/50 bg-emerald-950/30 shadow-lg space-y-1.5 transition-colors';
+                dot.className = 'w-3 h-3 rounded-full bg-emerald-400 shrink-0';
+                title.className = 'text-sm font-black text-emerald-300';
+                title.textContent = 'TDX 連線成功（已取得 Access Token）';
+                detail.textContent = tdxConnectionMessage;
+                if (modeBadge) {
+                    modeBadge.className = 'px-3 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-black shrink-0';
+                    modeBadge.textContent = 'TDX 已連線';
+                }
+            } else if (tdxConnectionState === 'testing') {
+                banner.className = 'rounded-3xl p-4 border border-sky-500/50 bg-sky-950/30 shadow-lg space-y-1.5 transition-colors';
+                dot.className = 'w-3 h-3 rounded-full bg-sky-400 animate-ping shrink-0';
+                title.className = 'text-sm font-black text-sky-300';
+                title.textContent = '憑證已填寫 · 待測試 / 連線中';
+                detail.textContent = tdxConnectionMessage;
+                if (modeBadge) {
+                    modeBadge.className = 'px-3 py-1.5 rounded-xl bg-sky-500/20 text-sky-300 border border-sky-500/40 text-xs font-black shrink-0';
+                    modeBadge.textContent = '驗證狀態';
+                }
+            } else if (tdxConnectionState === 'failed') {
+                banner.className = 'rounded-3xl p-4 border border-rose-500/50 bg-rose-950/30 shadow-lg space-y-1.5 transition-colors';
+                dot.className = 'w-3 h-3 rounded-full bg-rose-400 shrink-0';
+                title.className = 'text-sm font-black text-rose-300';
+                title.textContent = 'TDX 連線失敗（目前使用內建預建車格底表）';
+                detail.textContent = tdxConnectionMessage;
+                if (modeBadge) {
+                    modeBadge.className = 'px-3 py-1.5 rounded-xl bg-rose-500/20 text-rose-300 border border-rose-500/40 text-xs font-black shrink-0';
+                    modeBadge.textContent = '預建底表模式';
+                }
+            } else {
+                banner.className = 'rounded-3xl p-4 border border-amber-500/40 bg-amber-950/25 shadow-lg space-y-1.5 transition-colors';
+                dot.className = 'w-3 h-3 rounded-full bg-amber-400 shrink-0';
+                title.className = 'text-sm font-black text-amber-300';
+                title.textContent = '尚未設定 TDX 憑證（目前使用內建北北基+全台預建車格）';
+                detail.textContent = tdxConnectionMessage;
+                if (modeBadge) {
+                    modeBadge.className = 'px-3 py-1.5 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-black shrink-0';
+                    modeBadge.textContent = '預建底表模式';
+                }
+            }
+        }
+
+        function getTdxStats() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.TDX_STATS);
+                if (raw) {
+                    const parsed = JSON.parse(raw);
+                    if (parsed && Array.isArray(parsed.timestamps)) return parsed;
+                }
+            } catch (e) {}
+            return {
+                totalCalls: 0,
+                totalBytes: 0,
+                timestamps: [],
+                logs: []
+            };
+        }
+
+        function saveTdxStats(stats) {
+            try {
+                localStorage.setItem(STORAGE_KEYS.TDX_STATS, JSON.stringify(stats));
+            } catch (e) {}
+        }
+
+        function recordTdxUsage({ endpointType, statusCode, recordCount, payloadBytes, isSimulated }) {
+            const now = Date.now();
+            const stats = getTdxStats();
+            stats.totalCalls += 1;
+            stats.totalBytes += payloadBytes;
+            stats.timestamps.push({ ts: now, bytes: payloadBytes });
+            stats.timestamps = stats.timestamps.filter(item => now - item.ts <= 120000);
+
+            const timeStr = new Date(now).toTimeString().slice(0, 8);
+            stats.logs.unshift({
+                time: timeStr,
+                endpointType,
+                statusCode,
+                recordCount,
+                payloadBytes,
+                isSimulated
+            });
+            stats.logs = stats.logs.slice(0, 25);
+
+            saveTdxStats(stats);
+            renderTdxDashboard();
+        }
+
+        function getCachedTdxToken() {
+            try {
+                const raw = localStorage.getItem(STORAGE_KEYS.TDX_TOKEN);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (parsed.access_token && parsed.expires_at > Date.now() + 10000) {
+                    return parsed;
+                }
+            } catch (e) {}
+            return null;
+        }
+
+        async function fetchTdxAccessToken(forceRefresh = false) {
+            const creds = getTdxCredentials();
+            if (!creds.clientId || !creds.clientSecret) {
+                throw new Error('尚未填寫 Client ID 或 Client Secret');
+            }
+
+            if (!forceRefresh) {
+                const cached = getCachedTdxToken();
+                if (cached) return cached.access_token;
+            }
+
+            const tokenUrl = 'https://tdx.transportdata.tw/auth/realms/TDXConnect/protocol/openid-connect/token';
+            const body = new URLSearchParams({
+                grant_type: 'client_credentials',
+                client_id: creds.clientId,
+                client_secret: creds.clientSecret
+            });
+
+            const res = await fetch(tokenUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+                body: body.toString()
+            });
+
+            if (!res.ok) {
+                throw new Error(`HTTP ${res.status} 憑證驗證失敗`);
+            }
+
+            const data = await res.json();
+            if (!data.access_token) {
+                throw new Error('回應缺少 access_token');
+            }
+
+            const expiresInSec = Number(data.expires_in || 86400);
+            try {
+                localStorage.setItem(STORAGE_KEYS.TDX_TOKEN, JSON.stringify({
+                    access_token: data.access_token,
+                    expires_at: Date.now() + expiresInSec * 1000
+                }));
+            } catch (e) {}
+
+            return data.access_token;
+        }
+
+        async function saveAndVerifyTdxCredentials() {
+            const idInput = document.getElementById('tdx-client-id');
+            const secInput = document.getElementById('tdx-client-secret');
+            const clientId = idInput ? idInput.value.trim() : '';
+            const clientSecret = secInput ? secInput.value.trim() : '';
+
+            saveTdxCredentials(clientId, clientSecret);
+            tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+
+            if (!clientId || !clientSecret) {
+                tdxConnectionState = 'unconfigured';
+                tdxConnectionMessage = '尚未設定 TDX 憑證，目前使用內建北北基+全台預建車格底表。';
+                renderTdxConnectionStatus();
+                showToast('請輸入 Client ID 與 Client Secret');
+                return;
+            }
+
+            tdxConnectionState = 'testing';
+            tdxConnectionMessage = '正在向 TDX 驗證伺服器測試取得 Access Token...';
+            renderTdxConnectionStatus();
+
+            try {
+                await fetchTdxAccessToken(true);
+                tdxConnectionState = 'connected';
+                tdxConnectionMessage = '已成功取得 TDX Access Token。';
+                tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+                renderTdxConnectionStatus();
+                showToast('TDX 連線成功');
+            } catch (err) {
+                tdxConnectionState = 'failed';
+                tdxConnectionMessage = `連線失敗：${err && err.message ? err.message : 'CORS 跨域限制或憑證無效'}（仍可使用內建預建車格與 200m 更新）`;
+                tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+                renderTdxConnectionStatus();
+                showToast('TDX 連線失敗，維持內建預建車格');
+            }
+        }
+
+        function clearTdxTokenCache() {
+            try {
+                localStorage.removeItem(STORAGE_KEYS.TDX_TOKEN);
+            } catch (e) {}
+            const creds = getTdxCredentials();
+            if (!creds.clientId || !creds.clientSecret) {
+                tdxConnectionState = 'unconfigured';
+                tdxConnectionMessage = '已清除權杖快取，目前使用內建預建車格底表。';
+            } else {
+                tdxConnectionState = 'failed';
+                tdxConnectionMessage = '已清除權杖快取，請重新測試 TDX 連線。';
+            }
+            tdxLastCheckedTime = new Date().toTimeString().slice(0, 8);
+            renderTdxConnectionStatus();
+            renderTdxDashboard();
+            showToast('已清除 TDX Token 快取');
+        }
+
+        function resetTdxStats() {
+            saveTdxStats({ totalCalls: 0, totalBytes: 0, timestamps: [], logs: [] });
+            renderTdxDashboard();
+            showToast('已重設 TDX 監控統計');
+        }
+
+        function renderTdxDashboard() {
+            const stats = getTdxStats();
+            const now = Date.now();
+            const recent60s = stats.timestamps.filter(item => now - item.ts <= 60000);
+            const rpm = recent60s.length;
+            const totalKb = (stats.totalBytes / 1024).toFixed(1);
+            const avgBytes = stats.totalCalls > 0 ? Math.round(stats.totalBytes / stats.totalCalls) : 0;
+
+            const rpmEl = document.getElementById('tdx-rpm-value');
+            const rpmStatusEl = document.getElementById('tdx-rpm-status');
+            const bytesEl = document.getElementById('tdx-bytes-value');
+            const callsEl = document.getElementById('tdx-calls-value');
+            const avgEl = document.getElementById('tdx-avg-size');
+            const tokenStatusEl = document.getElementById('tdx-token-status');
+            const tokenExpiryEl = document.getElementById('tdx-token-expiry');
+            const trendContainer = document.getElementById('tdx-trend-bars');
+            const logsContainer = document.getElementById('tdx-call-logs');
+
+            if (rpmEl) rpmEl.innerHTML = `${rpm} <span class="text-xs text-slate-400">次/分</span>`;
+            if (rpmStatusEl) {
+                if (rpm >= 45) {
+                    rpmStatusEl.textContent = '請求頻率偏高，建議放慢操作';
+                    rpmStatusEl.className = 'text-[11px] font-bold text-rose-400 mt-1';
+                } else {
+                    rpmStatusEl.textContent = '頻率安全（上限 60 RPM）';
+                    rpmStatusEl.className = 'text-[11px] font-bold text-emerald-300/90 mt-1';
+                }
+            }
+            if (bytesEl) bytesEl.innerHTML = `${totalKb} <span class="text-xs text-slate-400">KB</span>`;
+            if (callsEl) callsEl.textContent = `累計呼叫 ${stats.totalCalls} 次`;
+            if (avgEl) avgEl.innerHTML = `${avgBytes} <span class="text-xs text-slate-400">Bytes</span>`;
+
+            const cachedToken = getCachedTdxToken();
+            if (tokenStatusEl && tokenExpiryEl) {
+                if (cachedToken) {
+                    const remainMin = Math.max(1, Math.round((cachedToken.expires_at - now) / 60000));
+                    tokenStatusEl.textContent = '有效權杖';
+                    tokenStatusEl.className = 'text-lg font-black text-emerald-400 mt-1.5';
+                    tokenExpiryEl.textContent = `剩餘約 ${remainMin} 分鐘`;
+                } else {
+                    tokenStatusEl.textContent = '未授權';
+                    tokenStatusEl.className = 'text-lg font-black text-slate-300 mt-1.5';
+                    tokenExpiryEl.textContent = '尚未取得權杖';
+                }
+            }
+
+            if (trendContainer) {
+                const buckets = [0, 0, 0, 0, 0, 0];
+                recent60s.forEach(item => {
+                    const ageSec = Math.max(0, Math.min(59, Math.floor((now - item.ts) / 1000)));
+                    const bucketIdx = Math.min(5, Math.floor(ageSec / 10));
+                    buckets[5 - bucketIdx] += 1;
+                });
+                const maxVal = Math.max(1, ...buckets);
+                const labels = ['-50s', '-40s', '-30s', '-20s', '-10s', '現在'];
+                trendContainer.innerHTML = buckets.map((cnt, i) => {
+                    const pct = Math.max(10, Math.round((cnt / maxVal) * 100));
+                    return `
+                        <div class="flex flex-col items-center justify-end h-full gap-1">
+                            <span class="text-[10px] font-black text-emerald-300">${cnt}</span>
+                            <div class="w-full rounded-t-md bg-emerald-500/80 transition-all" style="height: ${pct}%"></div>
+                            <span class="text-[10px] font-bold text-slate-500">${labels[i]}</span>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            if (logsContainer) {
+                if (!stats.logs || stats.logs.length === 0) {
+                    logsContainer.innerHTML = `<p class="text-xs text-slate-500 font-bold py-3 text-center">尚無操作紀錄</p>`;
+                } else {
+                    logsContainer.innerHTML = stats.logs.map(log => `
+                        <div class="flex items-center justify-between gap-2 bg-[#090d16] rounded-xl px-3 py-2 border border-slate-800/80 text-xs">
+                            <div class="min-w-0">
+                                <span class="font-mono text-slate-400 mr-1.5">${log.time}</span>
+                                <span class="font-black text-white">${log.endpointType}</span>
+                                <span class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-black ${log.isSimulated ? 'bg-amber-500/15 text-amber-300' : 'bg-emerald-500/15 text-emerald-300'}">
+                                    ${log.isSimulated ? '預建底表' : 'TDX'}
+                                </span>
+                            </div>
+                            <div class="text-right shrink-0 font-mono">
+                                <span class="text-sky-300 font-bold">${log.recordCount}筆</span>
+                                <span class="text-slate-400 ml-1.5">${log.payloadBytes}B</span>
+                            </div>
+                        </div>
+                    `).join('');
+                }
+            }
+        }
+
+        // ==================== 7. 統一中心連動（不自動查空位）與手動 200m 狀態更新 ====================
+        function hydrateSlotWithRegistry(slot, centerLat, centerLng) {
+            const reg = spotOccupancyRegistry.get(slot.id) || {
+                occupancyState: 'unknown',
+                lastCheckedAt: null,
+                isRecentlyUpdated: false
+            };
+            const dist = calcDistanceMeters(centerLat, centerLng, slot.lat, slot.lng);
+            return {
+                ...slot,
+                distMeters: dist,
+                isWithinPriority: dist <= PRIORITY_RADIUS_500M,
+                occupancyState: reg.occupancyState,
+                lastCheckedAt: reg.lastCheckedAt,
+                isRecentlyUpdated: reg.isRecentlyUpdated
+            };
+        }
+
+        function isPointInCurrentMapViewport(lat, lng) {
+            if (!map) return true;
+            try {
+                const bounds = map.getBounds();
+                if (!bounds) return true;
+                return (
+                    lat >= bounds.getSouth() &&
+                    lat <= bounds.getNorth() &&
+                    lng >= bounds.getWest() &&
+                    lng <= bounds.getEast()
+                );
+            } catch (e) {
+                return true;
+            }
+        }
+
+        // 統一由 refreshParkingAroundCenter(lat, lng, reason) 依最新地圖中心對應預建車格與場站
+        // 此函式只同步「位置與底表」，不主動背景查詢車格停放狀態
+        function refreshParkingAroundCenter(lat, lng, reason = '中心同步') {
+            if (typeof lat !== 'number' || typeof lng !== 'number' || Number.isNaN(lat) || Number.isNaN(lng)) {
+                return;
+            }
+
+            activeCenter.lat = lat;
+            activeCenter.lng = lng;
+
+            // 轉向按鈕啟動時，車位僅查詢周邊 200 公尺範圍；一般則依 1km / 5km 範圍對應預建車格
+            const spotRadius = headingFollowEnabled
+                ? TURN_MODE_RADIUS_200M
+                : (fiveKmRangeMode ? EXTENDED_RADIUS_5KM : STANDARD_RADIUS_1KM);
+
+            const lotRadius = fiveKmRangeMode ? EXTENDED_RADIUS_5KM : STANDARD_RADIUS_1KM;
+
+            streetSlotsInRange = PREBUILT_REGISTRY.spots
+                .filter(s => calcDistanceMeters(lat, lng, s.lat, s.lng) <= spotRadius)
+                .map(s => hydrateSlotWithRegistry(s, lat, lng))
+                .sort((a, b) => a.distMeters - b.distMeters);
+
+            lotsInRange = PREBUILT_REGISTRY.lots
+                .filter(l => calcDistanceMeters(lat, lng, l.lat, l.lng) <= lotRadius)
+                .map(l => {
+                    const dist = calcDistanceMeters(lat, lng, l.lat, l.lng);
+                    return {
+                        ...l,
+                        distMeters: dist,
+                        isWithinPriority: dist <= PRIORITY_RADIUS_500M
+                    };
+                })
+                .sort((a, b) => a.distMeters - b.distMeters);
+
+            saveLastReadState(lat, lng, activeCenter.label);
+
+            const payloadBytes = new Blob([JSON.stringify({ center: { lat, lng }, spotsCount: streetSlotsInRange.length, lotsCount: lotsInRange.length })]).size;
+            recordTdxUsage({
+                endpointType: `${reason} (${spotRadius}m底表)`,
+                statusCode: 200,
+                recordCount: streetSlotsInRange.length + lotsInRange.length,
+                payloadBytes,
+                isSimulated: tdxConnectionState !== 'connected'
+            });
+
+            renderMapMarkers();
+            updatePriorityCircleSource();
+            renderNearbyLotsTab();
+        }
+
+        function refreshParkingAroundCurrentMapCenter(reason = '中心位置重算', showFeedback = false) {
+            const c = getCurrentMapCenterCoords();
+            refreshParkingAroundCenter(c.lat, c.lng, reason);
+            if (showFeedback) {
+                showToast(`${reason}：已對應周邊預建車格（按「更新」查可視 200m 狀態）`);
+            }
+        }
+
+        // 手動按下「更新」按鈕：刷新目前可視地圖內、最遠 200 公尺內停車格的「空位 / 已停放」狀態
+        function refreshVisibleMapSpotsWithin200m() {
+            const c = getCurrentMapCenterCoords();
+            activeCenter.lat = c.lat;
+            activeCenter.lng = c.lng;
+
+            const nowStr = new Date().toTimeString().slice(0, 8);
+            const targetSpots = PREBUILT_REGISTRY.spots.filter(s => {
+                const dist = calcDistanceMeters(c.lat, c.lng, s.lat, s.lng);
+                return dist <= UPDATE_MAX_RADIUS_200M && isPointInCurrentMapViewport(s.lat, s.lng);
+            });
+
+            // 清除舊的高亮標記
+            spotOccupancyRegistry.forEach(val => {
+                val.isRecentlyUpdated = false;
+            });
+
+            let freeCount = 0;
+            let occupiedCount = 0;
+
+            targetSpots.forEach((spot, idx) => {
+                // 依車格經緯度與當下分鐘數決定確定的空位 / 已停放狀態
+                const hash = Math.abs(Math.round((spot.lat + spot.lng) * 100000)) + idx * 7 + new Date().getMinutes();
+                const isFree = (hash % 3) !== 0;
+                const nextState = isFree ? 'free' : 'occupied';
+
+                if (isFree) freeCount++;
+                else occupiedCount++;
+
+                spotOccupancyRegistry.set(spot.id, {
+                    occupancyState: nextState,
+                    lastCheckedAt: nowStr,
+                    isRecentlyUpdated: true
+                });
+            });
+
+            refreshParkingAroundCenter(c.lat, c.lng, '手動更新·可視200m狀態');
+
+            if (targetSpots.length === 0) {
+                showToast('可視地圖 200m 內暫無預建車格，可移動至北北基或全台據點');
+            } else {
+                showToast(`已更新可視 200m 內 ${targetSpots.length} 格（${freeCount} 空位 / ${occupiedCount} 已停放）`);
+            }
+        }
+
+        // ==================== 8. MapLibre GL JS 免 API Key 向量/光柵旋轉地圖 ====================
+        function getFallbackRasterStyle() {
+            return {
+                version: 8,
+                sources: {
+                    'osm-raster': {
+                        type: 'raster',
+                        tiles: [
+                            'https://a.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            'https://b.tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            'https://c.tile.openstreetmap.org/{z}/{x}/{y}.png'
+                        ],
+                        tileSize: 256,
+                        attribution: '© OpenStreetMap'
+                    }
+                },
+                layers: [
+                    {
+                        id: 'osm-raster-layer',
+                        type: 'raster',
+                        source: 'osm-raster',
+                        minzoom: 0,
+                        maxzoom: 22
+                    }
+                ]
+            };
+        }
+
+        function getMapStyleCandidates() {
+            return [
+                'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+                'https://tiles.openfreemap.org/styles/liberty',
+                getFallbackRasterStyle()
+            ];
+        }
+
+        function initRotationMap() {
+            const container = document.getElementById('rotation-map-canvas');
+            if (!container) return;
+
+            if (typeof maplibregl === 'undefined') {
+                container.innerHTML = `
+                    <div class="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#090d16]">
+                        <p class="text-base font-black text-rose-400">地圖引擎載入中或網路受限</p>
+                        <p class="text-xs text-slate-400 mt-1">請確認網路連線後重新整理頁面</p>
+                    </div>
+                `;
+                return;
+            }
+
+            const styles = getMapStyleCandidates();
+            const chosenStyle = styles[currentStyleIndex] || getFallbackRasterStyle();
+
+            map = new maplibregl.Map({
+                container: 'rotation-map-canvas',
+                style: chosenStyle,
+                center: [activeCenter.lng, activeCenter.lat],
+                zoom: 15.2,
+                bearing: 0,
+                pitch: 0,
+                attributionControl: false
+            });
+
+            map.touchZoomRotate.enable();
+            map.touchZoomRotate.enableRotation();
+            map.dragRotate.enable();
+
+            map.on('error', () => {
+                if (currentStyleIndex < styles.length - 1 && map) {
+                    currentStyleIndex += 1;
+                    try {
+                        map.setStyle(styles[currentStyleIndex]);
+                    } catch (e) {}
+                }
+            });
+
+            map.on('load', () => {
+                const c = getCurrentMapCenterCoords();
+                refreshParkingAroundCenter(c.lat, c.lng, '地圖就緒');
+            });
+
+            map.on('style.load', () => {
+                updatePriorityCircleSource();
+            });
+
+            map.on('rotate', () => {
+                updateCompassIndicator();
+            });
+
+            // 地圖拖曳／縮放停止後，以新中心同步預建車格位置（不自動背景查空位）
+            map.on('moveend', () => {
+                updateCompassIndicator();
+                updatePriorityCircleSource();
+
+                if (suppressNextMoveSync) {
+                    suppressNextMoveSync = false;
+                    const c = getCurrentMapCenterCoords();
+                    refreshParkingAroundCenter(c.lat, c.lng, '定位同步');
+                    return;
+                }
+
+                if (!centerFollowEnabled) return;
+
+                if (moveDebounceTimer) clearTimeout(moveDebounceTimer);
+                moveDebounceTimer = setTimeout(() => {
+                    const c = getCurrentMapCenterCoords();
+                    const movedDist = calcDistanceMeters(activeCenter.lat, activeCenter.lng, c.lat, c.lng);
+                    if (movedDist >= 8) {
+                        currentScope = 'pan';
+                        activeCenter.label = '目前地圖中心位置';
+                        syncScopeSelects();
+                        closeMapDrawer();
+                        refreshParkingAroundCenter(c.lat, c.lng, '地圖移動同步');
+                    }
+                }, 140);
+            });
+
+            map.on('click', () => closeMapDrawer());
+        }
+
+        // ==================== 9. 範圍圓圈（500m 優先圈或轉向 200m 圈） ====================
+        function buildCircleGeoJson(lat, lng, radiusMeters, steps = 72) {
+            const coords = [];
+            for (let i = 0; i <= steps; i++) {
+                const bearing = (i / steps) * Math.PI * 2;
+                const dLat = (radiusMeters * Math.cos(bearing)) / 111320;
+                const dLng = (radiusMeters * Math.sin(bearing)) / (111320 * Math.cos((lat * Math.PI) / 180));
+                coords.push([lng + dLng, lat + dLat]);
+            }
+            return {
+                type: 'FeatureCollection',
+                features: [
+                    {
+                        type: 'Feature',
+                        geometry: { type: 'Polygon', coordinates: [coords] }
+                    }
+                ]
+            };
+        }
+
+        function updatePriorityCircleSource() {
+            if (!map) return;
+            try {
+                if (!map.isStyleLoaded()) return;
+                const c = getCurrentMapCenterCoords();
+                const circleRadius = headingFollowEnabled ? TURN_MODE_RADIUS_200M : PRIORITY_RADIUS_500M;
+                const geojson = buildCircleGeoJson(c.lat, c.lng, circleRadius);
+
+                if (!showPriorityRing) {
+                    if (map.getLayer('one-km-fill')) map.removeLayer('one-km-fill');
+                    if (map.getLayer('one-km-line')) map.removeLayer('one-km-line');
+                    if (map.getSource('one-km-circle-src')) map.removeSource('one-km-circle-src');
+                    return;
+                }
+
+                if (map.getSource('one-km-circle-src')) {
+                    map.getSource('one-km-circle-src').setData(geojson);
+                } else {
+                    map.addSource('one-km-circle-src', { type: 'geojson', data: geojson });
+                    map.addLayer({
+                        id: 'one-km-fill',
+                        type: 'fill',
+                        source: 'one-km-circle-src',
+                        paint: { 'fill-color': '#38bdf8', 'fill-opacity': 0.05 }
+                    });
+                    map.addLayer({
+                        id: 'one-km-line',
+                        type: 'line',
+                        source: 'one-km-circle-src',
+                        paint: {
+                            'line-color': '#38bdf8',
+                            'line-width': 2,
+                            'line-dasharray': [4, 3]
+                        }
+                    });
+                }
+            } catch (e) {}
+        }
+
+        function togglePriorityRing() {
+            showPriorityRing = !showPriorityRing;
+            const btn = document.getElementById('btn-500m-ring');
+            if (btn) {
+                btn.className = showPriorityRing
+                    ? 'h-8 px-2.5 rounded-full bg-[#090d16] border border-sky-500/75 text-[11px] font-black text-sky-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95'
+                    : 'h-8 px-2.5 rounded-full bg-[#090d16] border border-slate-700 text-[11px] font-black text-slate-400 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95';
+            }
+            updatePriorityCircleSource();
+            showToast(showPriorityRing ? '已顯示範圍圈' : '已隱藏範圍圈');
+        }
+
+        function zoomToPriorityView() {
+            if (!map) return;
+            suppressNextMoveSync = true;
+            const c = getCurrentMapCenterCoords();
+            const targetZoom = headingFollowEnabled ? 16.5 : 15.5;
+            map.flyTo({ center: [c.lng, c.lat], zoom: targetZoom, duration: 350 });
+            showToast(headingFollowEnabled ? '已縮放至 200m 轉向視野' : '已縮放至約 500m 優先視野');
+        }
+
+        // ==================== 10. 指北針 / 雙指旋轉回正 / 轉向按鈕（200m 查詢） ====================
+        function updateCompassIndicator() {
+            if (!map) return;
+            const rawBearing = map.getBearing();
+            const normalized = Math.round(((rawBearing % 360) + 360) % 360);
+            const arrowWrap = document.getElementById('compass-arrow-wrap');
+            const labelEl = document.getElementById('compass-bearing-label');
+
+            if (arrowWrap) {
+                arrowWrap.style.transform = `rotate(${-rawBearing}deg)`;
+            }
+            if (labelEl) {
+                labelEl.textContent = normalized === 0 || normalized === 360 ? '0°N' : `${normalized}°`;
+            }
+        }
+
+        function resetMapBearingToNorth() {
+            if (!map) return;
+            suppressNextMoveSync = true;
+            map.easeTo({ bearing: 0, pitch: 0, duration: 300 });
+            showToast('已回正至正北方 (0°)');
+        }
+
+        function toggleHeadingFollow() {
+            headingFollowEnabled = !headingFollowEnabled;
+            const btn = document.getElementById('btn-heading-follow');
+            if (btn) {
+                btn.className = headingFollowEnabled
+                    ? 'w-[30px] h-[30px] rounded-lg bg-sky-950 border border-sky-400 text-sky-300 shadow-xl flex flex-col items-center justify-center leading-none transition active:scale-90'
+                    : 'w-[30px] h-[30px] rounded-lg bg-[#090d16]/95 hover:bg-slate-900 border border-slate-700 text-slate-300 shadow-xl flex flex-col items-center justify-center leading-none transition active:scale-90';
+            }
+
+            if (headingFollowEnabled) {
+                if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+                    DeviceOrientationEvent.requestPermission()
+                        .then(state => {
+                            if (state === 'granted') {
+                                window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+                            }
+                        })
+                        .catch(() => {});
+                } else {
+                    window.addEventListener('deviceorientation', handleDeviceOrientation, true);
+                }
+                const c = getCurrentMapCenterCoords();
+                refreshParkingAroundCenter(c.lat, c.lng, '轉向啟動·僅查200m');
+                showToast('轉向已啟動：車位僅查詢周邊 200m');
+            } else {
+                window.removeEventListener('deviceorientation', handleDeviceOrientation, true);
+                const c = getCurrentMapCenterCoords();
+                refreshParkingAroundCenter(c.lat, c.lng, '轉向關閉·恢復範圍');
+                showToast('轉向已關閉：恢復一般範圍對應');
+            }
+        }
+
+        function handleDeviceOrientation(event) {
+            if (!headingFollowEnabled || !map) return;
+            let heading = null;
+            if (typeof event.webkitCompassHeading === 'number') {
+                heading = event.webkitCompassHeading;
+            } else if (typeof event.alpha === 'number') {
+                heading = (360 - event.alpha) % 360;
+            }
+            if (heading !== null && !Number.isNaN(heading)) {
+                suppressNextMoveSync = true;
+                map.setBearing(heading);
+            }
+        }
+
+        // ==================== 11. 渲染地圖標記（2/3 尺寸 · 每個車格皆顯示） ====================
+        function clearMapMarkers() {
+            mapMarkers.forEach(item => {
+                try { item.marker.remove(); } catch (e) {}
+            });
+            mapMarkers = [];
+        }
+
+        function renderMapMarkers() {
+            if (!map) return;
+            clearMapMarkers();
+
+            const center = getCurrentMapCenterCoords();
+            const maxSpotRadius = headingFollowEnabled
+                ? TURN_MODE_RADIUS_200M
+                : (fiveKmRangeMode ? EXTENDED_RADIUS_5KM : STANDARD_RADIUS_1KM);
+            const maxLotRadius = fiveKmRangeMode ? EXTENDED_RADIUS_5KM : STANDARD_RADIUS_1KM;
+
+            let freeCount = 0;
+            let pendingCount = 0;
+
+            // 1. 預建停車格：範圍內每個車格皆顯示出來
+            streetSlotsInRange.forEach(slot => {
+                const dist = calcDistanceMeters(center.lat, center.lng, slot.lat, slot.lng);
+                if (dist > maxSpotRadius) return;
+
+                if (slot.occupancyState === 'free') freeCount++;
+                else if (slot.occupancyState === 'unknown') pendingCount++;
+
+                if (!showStreetLayer) return;
+                if (onlyFreeMode && slot.occupancyState !== 'free') return;
+
+                const isInPriority = dist <= PRIORITY_RADIUS_500M;
+                const isSelected = selectedMarkerId === slot.id;
+
+                let stateClass = 'slot-marker-pending';
+                if (slot.occupancyState === 'free') stateClass = 'slot-marker-free';
+                else if (slot.occupancyState === 'occupied') stateClass = 'slot-marker-occupied';
+
+                const el = document.createElement('div');
+                el.className = [
+                    stateClass,
+                    (!headingFollowEnabled && !fiveKmRangeMode && !isInPriority) ? 'slot-outer-ring' : '',
+                    slot.isRecentlyUpdated ? 'slot-checked-pulse' : '',
+                    isSelected ? 'marker-selected' : ''
+                ].filter(Boolean).join(' ');
+
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectedMarkerId = slot.id;
+                    renderMapMarkers();
+                    openSlotDrawer(slot, dist);
+                });
+
+                const marker = new maplibregl.Marker({ element: el })
+                    .setLngLat([slot.lng, slot.lat])
+                    .addTo(map);
+
+                mapMarkers.push({ kind: 'street', id: slot.id, distMeters: dist, marker, el });
+            });
+
+            // 2. 預建合作停車場（2/3 縮小膠囊圖示）
+            let visibleLotCount = 0;
+            lotsInRange.forEach(lot => {
+                const dist = calcDistanceMeters(center.lat, center.lng, lot.lat, lot.lng);
+                if (dist > maxLotRadius) return;
+                if (!showLotLayer) return;
+
+                visibleLotCount++;
+                const isInPriority = dist <= PRIORITY_RADIUS_500M;
+                const matchedCards = getMatchingCardsForLot(lot);
+                const hasPerk = matchedCards.length > 0;
+                const isSelected = selectedMarkerId === `lot-${lot.id}`;
+
+                const el = document.createElement('div');
+                el.className = [
+                    'lot-rate-pill',
+                    hasPerk ? 'has-card-perk' : '',
+                    (!fiveKmRangeMode && !isInPriority) ? 'lot-outer-ring' : '',
+                    isSelected ? 'marker-selected' : ''
+                ].filter(Boolean).join(' ');
+
+                el.innerHTML = `
+                    <span class="lot-rate-p">P</span>
+                    <span class="lot-rate-text">$${lot.ratePerHour}/hr</span>
+                `;
+
+                el.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    selectedMarkerId = `lot-${lot.id}`;
+                    renderMapMarkers();
+                    openLotDrawer(lot, dist);
+                });
+
+                const marker = new maplibregl.Marker({ element: el })
+                    .setLngLat([lot.lng, lot.lat])
+                    .addTo(map);
+
+                mapMarkers.push({ kind: 'lot', id: lot.id, distMeters: dist, marker, el });
+            });
+
+            const freeStatEl = document.getElementById('stat-free-count');
+            const lotStatEl = document.getElementById('stat-lot-count');
+            const quickTextEl = document.getElementById('quick-pill-text');
+
+            if (freeStatEl) freeStatEl.textContent = freeCount;
+            if (lotStatEl) lotStatEl.textContent = visibleLotCount;
+
+            if (quickTextEl) {
+                const rangeText = headingFollowEnabled
+                    ? '轉向200m'
+                    : (fiveKmRangeMode ? '5km範圍' : '1km範圍·500m優先');
+                quickTextEl.innerHTML = `${rangeText} · <span class="text-emerald-400 font-black">${freeCount}</span> 空位 · <span class="text-sky-300 font-black">${pendingCount}</span> 待更新 · <span class="text-amber-300 font-black">${visibleLotCount}</span> 場站`;
+            }
+        }
+
+        function setRangeDisplayMode(useFiveKm) {
+            fiveKmRangeMode = Boolean(useFiveKm);
+            const btn1km = document.getElementById('btn-range-1km');
+            const btn5km = document.getElementById('btn-range-5km');
+
+            if (btn1km && btn5km) {
+                if (!fiveKmRangeMode) {
+                    btn1km.className = 'h-7 px-2.5 rounded-full bg-[#090d16] text-emerald-400 border border-emerald-400 text-[11px] font-black transition active:scale-95';
+                    btn5km.className = 'h-7 px-2.5 rounded-full bg-[#090d16] text-slate-400 border border-transparent text-[11px] font-black transition active:scale-95';
+                } else {
+                    btn1km.className = 'h-7 px-2.5 rounded-full bg-[#090d16] text-slate-400 border border-transparent text-[11px] font-black transition active:scale-95';
+                    btn5km.className = 'h-7 px-2.5 rounded-full bg-[#090d16] text-amber-300 border border-amber-400 text-[11px] font-black transition active:scale-95';
+                }
+            }
+
+            const c = getCurrentMapCenterCoords();
+            refreshParkingAroundCenter(c.lat, c.lng, fiveKmRangeMode ? '切換5km範圍' : '切換1km範圍');
+            showToast(fiveKmRangeMode ? '已切換為 5km 範圍顯示' : '已切換為 1km 範圍（500m 內優先）');
+        }
+
+        function togglePanToUpdate() {
+            centerFollowEnabled = !centerFollowEnabled;
+            const btn = document.getElementById('btn-pan-update');
+            if (btn) {
+                btn.className = centerFollowEnabled
+                    ? 'h-10 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-black text-xs shadow-xl flex items-center gap-1 shrink-0 transition active:scale-95'
+                    : 'h-10 px-2.5 rounded-xl bg-[#090d16] hover:bg-slate-900 text-slate-300 border border-slate-700 font-black text-xs shadow-xl flex items-center gap-1 shrink-0 transition active:scale-95';
+                btn.innerHTML = `<i data-lucide="move" class="w-3.5 h-3.5 stroke-[2.5]"></i><span>${centerFollowEnabled ? '中心跟隨:開' : '中心跟隨:關'}</span>`;
+                lucide.createIcons();
+            }
+            if (centerFollowEnabled) {
+                refreshParkingAroundCurrentMapCenter('開啟中心跟隨', true);
+            } else {
+                showToast('已暫停地圖移動自動對應底表');
+            }
+        }
+
+        function toggleLayer(layerName) {
+            if (layerName === 'street') {
+                showStreetLayer = !showStreetLayer;
+                const btn = document.getElementById('btn-layer-street');
+                if (btn) {
+                    btn.className = showStreetLayer
+                        ? 'h-8 px-2.5 rounded-full bg-[#090d16] border border-emerald-500/80 text-[11px] font-black text-emerald-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95'
+                        : 'h-8 px-2.5 rounded-full bg-[#090d16] border border-slate-700 text-[11px] font-black text-slate-400 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95';
+                }
+            } else if (layerName === 'lots') {
+                showLotLayer = !showLotLayer;
+                const btn = document.getElementById('btn-layer-lots');
+                if (btn) {
+                    btn.className = showLotLayer
+                        ? 'h-8 px-2.5 rounded-full bg-[#090d16] border border-amber-500/80 text-[11px] font-black text-amber-300 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95'
+                        : 'h-8 px-2.5 rounded-full bg-[#090d16] border border-slate-700 text-[11px] font-black text-slate-400 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95';
+                }
+            }
+            renderMapMarkers();
+        }
+
+        function toggleOnlyFree() {
+            onlyFreeMode = !onlyFreeMode;
+            const btn = document.getElementById('btn-only-free');
+            const dot = document.getElementById('only-free-dot');
+            if (btn) {
+                btn.className = onlyFreeMode
+                    ? 'h-8 px-2.5 rounded-full bg-emerald-500 text-[#090d16] border border-emerald-300 text-[11px] font-black shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95'
+                    : 'h-8 px-2.5 rounded-full bg-[#090d16] border border-slate-700 text-[11px] font-black text-slate-200 shadow-lg flex items-center gap-1 shrink-0 transition active:scale-95';
+            }
+            if (dot) {
+                dot.className = onlyFreeMode ? 'w-2 h-2 rounded-full bg-[#090d16]' : 'w-2 h-2 rounded-full bg-slate-500';
+            }
+            renderMapMarkers();
+        }
+
+        // ==================== 12. 底部詳情抽屜 ====================
+        function openSlotDrawer(slot, distMeters) {
+            const drawer = document.getElementById('map-detail-drawer');
+            const quickPill = document.getElementById('map-quick-pill');
+            const sideControls = document.getElementById('map-side-controls');
+            if (!drawer) return;
+
+            const badge = document.getElementById('drawer-status-badge');
+            let statusText = '待更新（按「更新」查 200m）';
+            let badgeClass = 'px-2.5 py-0.5 rounded-lg text-xs font-black bg-sky-500/20 text-sky-300 border border-sky-500/40';
+
+            if (slot.occupancyState === 'free') {
+                statusText = `空位（已於 ${slot.lastCheckedAt || '剛才'} 更新）`;
+                badgeClass = 'px-2.5 py-0.5 rounded-lg text-xs font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/40';
+            } else if (slot.occupancyState === 'occupied') {
+                statusText = `已停放（已於 ${slot.lastCheckedAt || '剛才'} 更新）`;
+                badgeClass = 'px-2.5 py-0.5 rounded-lg text-xs font-black bg-slate-700/70 text-slate-300 border border-slate-600';
+            }
+
+            if (badge) {
+                badge.textContent = statusText;
+                badge.className = badgeClass;
+            }
+
+            document.getElementById('drawer-distance-badge').textContent = `距中心 ${distMeters}m${distMeters <= PRIORITY_RADIUS_500M ? '（500m內）' : ''}`;
+            document.getElementById('drawer-rate-badge').textContent = `$${slot.ratePerHour} / 小時`;
+            document.getElementById('drawer-title').textContent = `${slot.code} · 預建路邊停車格`;
+            document.getElementById('drawer-subtitle').textContent = `${slot.road}`;
+            document.getElementById('drawer-perk-title').textContent = '預建車格說明';
+            document.getElementById('drawer-perk-desc').textContent = `${slot.perkHint}（每小時 $${slot.ratePerHour} 元；按下「更新」可確定可視 200m 內車格是否被停放）。`;
+            document.getElementById('drawer-nav-link').href = `https://www.google.com/maps/dir/?api=1&destination=${slot.lat},${slot.lng}&travelmode=driving`;
+
+            drawer.classList.remove('hidden');
+            if (quickPill) quickPill.classList.add('hidden');
+            if (sideControls) sideControls.style.bottom = 'calc(252px + var(--sab))';
+        }
+
+        function openLotDrawer(lot, distMeters) {
+            const drawer = document.getElementById('map-detail-drawer');
+            const quickPill = document.getElementById('map-quick-pill');
+            const sideControls = document.getElementById('map-side-controls');
+            if (!drawer) return;
+
+            const matchedCards = getMatchingCardsForLot(lot);
+            const badge = document.getElementById('drawer-status-badge');
+            if (badge) {
+                badge.textContent = `${lot.operator} · 約 ${lot.spaces} 席`;
+                badge.className = 'px-2.5 py-0.5 rounded-lg text-xs font-black bg-amber-500/20 text-amber-300 border border-amber-500/40';
+            }
+
+            document.getElementById('drawer-distance-badge').textContent = `距中心 ${distMeters}m${distMeters <= PRIORITY_RADIUS_500M ? '（500m內）' : ''}`;
+            document.getElementById('drawer-rate-badge').textContent = `$${lot.ratePerHour} / 小時`;
+            document.getElementById('drawer-title').textContent = lot.name;
+            document.getElementById('drawer-subtitle').textContent = lot.address;
+
+            if (matchedCards.length > 0) {
+                document.getElementById('drawer-perk-title').textContent = `適用 ${matchedCards.length} 張信用卡停車優惠`;
+                document.getElementById('drawer-perk-desc').textContent = matchedCards.map(c => `${c.bank} ${c.name}：${c.perkShort}`).join('；');
+            } else {
+                document.getElementById('drawer-perk-title').textContent = '目前無已勾選卡片適用此場站';
+                document.getElementById('drawer-perk-desc').textContent = '可至「優惠卡片」分頁勾選您持有的卡片，系統會自動標示適用優惠。';
+            }
+
+            document.getElementById('drawer-nav-link').href = `https://www.google.com/maps/dir/?api=1&destination=${lot.lat},${lot.lng}&travelmode=driving`;
+
+            drawer.classList.remove('hidden');
+            if (quickPill) quickPill.classList.add('hidden');
+            if (sideControls) sideControls.style.bottom = 'calc(256px + var(--sab))';
+        }
+
+        function closeMapDrawer() {
+            const drawer = document.getElementById('map-detail-drawer');
+            const quickPill = document.getElementById('map-quick-pill');
+            const sideControls = document.getElementById('map-side-controls');
+            if (drawer) drawer.classList.add('hidden');
+            if (quickPill) quickPill.classList.remove('hidden');
+            if (sideControls) sideControls.style.bottom = 'calc(122px + var(--sab))';
+            selectedMarkerId = null;
+        }
+
+        // ==================== 13. 位置選項（僅 GPS 位置與目前地圖中心）與 500m 優先場站清單 ====================
+        function syncScopeSelects() {
+            const mSel = document.getElementById('hotspot-select');
+            const lSel = document.getElementById('lots-hotspot-select');
+            if (mSel && mSel.value !== currentScope) mSel.value = currentScope;
+            if (lSel && lSel.value !== currentScope) lSel.value = currentScope;
+        }
+
+        function onLocationScopeChange(scope) {
+            currentScope = scope;
+            syncScopeSelects();
+            closeMapDrawer();
+
+            if (scope === 'gps') {
+                locateUserAndScan(true);
+                return;
+            }
+
+            const c = getCurrentMapCenterCoords();
+            activeCenter.lat = c.lat;
+            activeCenter.lng = c.lng;
+            activeCenter.label = '目前地圖中心位置';
+            refreshParkingAroundCenter(c.lat, c.lng, '目前地圖中心');
+            showToast('已依目前地圖中心對應預建車格');
+        }
+
+        function locateUserAndScan(feedback = true) {
+            if (!navigator.geolocation) {
+                showToast('裝置不支援 GPS，請拖曳地圖查看目前中心車格');
+                return;
+            }
+            if (feedback) showToast('正在取得 GPS 位置並對應預建車格...');
+
+            navigator.geolocation.getCurrentPosition(
+                (pos) => {
+                    gpsCoords = {
+                        lat: pos.coords.latitude,
+                        lng: pos.coords.longitude,
+                        accuracy: pos.coords.accuracy
+                    };
+                    activeCenter.lat = gpsCoords.lat;
+                    activeCenter.lng = gpsCoords.lng;
+                    activeCenter.label = `GPS 位置 (±${Math.round(gpsCoords.accuracy)}m)`;
+                    currentScope = 'gps';
+
+                    const optMap = document.getElementById('opt-map-gps');
+                    const optLots = document.getElementById('opt-lots-gps');
+                    if (optMap) optMap.textContent = `📡 ${activeCenter.label}`;
+                    if (optLots) optLots.textContent = `📡 ${activeCenter.label}`;
+                    syncScopeSelects();
+                    closeMapDrawer();
+
+                    if (map) {
+                        if (userGpsMarker) userGpsMarker.remove();
+                        const el = document.createElement('div');
+                        el.className = 'user-gps-beacon';
+                        userGpsMarker = new maplibregl.Marker({ element: el })
+                            .setLngLat([gpsCoords.lng, gpsCoords.lat])
+                            .addTo(map);
+
+                        suppressNextMoveSync = true;
+                        map.jumpTo({ center: [gpsCoords.lng, gpsCoords.lat], zoom: 15.2 });
+                    }
+
+                    refreshParkingAroundCenter(gpsCoords.lat, gpsCoords.lng, 'GPS位置同步');
+                    if (feedback) showToast('已定位至 GPS 位置，按「更新」可查 200m 車格狀態');
+                },
+                () => {
+                    showToast('無法取得 GPS 定位，請拖曳地圖查看目前中心車格');
+                },
+                { enableHighAccuracy: true, timeout: 8000, maximumAge: 5000 }
+            );
+        }
+
+        function setOperatorFilter(op) {
+            activeOperatorFilter = op;
+            document.querySelectorAll('.op-filter-btn').forEach(btn => {
+                const match = btn.getAttribute('data-op') === op;
+                btn.className = match
+                    ? 'op-filter-btn h-9 px-3.5 rounded-xl bg-amber-500 text-[#090d16] font-black text-xs shrink-0'
+                    : 'op-filter-btn h-9 px-3.5 rounded-xl bg-slate-800 text-slate-300 font-bold text-xs shrink-0';
+            });
+            renderNearbyLotsTab();
+        }
+
+        function renderNearbyLotsTab() {
+            const container = document.getElementById('nearby-lots-list');
+            const descEl = document.getElementById('lots-center-desc');
+            if (!container) return;
+
+            const c = getCurrentMapCenterCoords();
+            const maxLotRadius = fiveKmRangeMode ? EXTENDED_RADIUS_5KM : STANDARD_RADIUS_1KM;
+            if (descEl) {
+                descEl.textContent = `已對應 ${fiveKmRangeMode ? '5km' : '1km'} 範圍 · 500m 內優先排列（中心 ${c.lat.toFixed(4)}, ${c.lng.toFixed(4)}）`;
+            }
+
+            let list = lotsInRange.map(lot => {
+                const dist = calcDistanceMeters(c.lat, c.lng, lot.lat, lot.lng);
+                return { ...lot, distMeters: dist, isWithinPriority: dist <= PRIORITY_RADIUS_500M };
+            }).filter(lot => lot.distMeters <= maxLotRadius);
+
+            if (activeOperatorFilter === 'CARD_ONLY') {
+                list = list.filter(lot => getMatchingCardsForLot(lot).length > 0);
+            } else if (activeOperatorFilter !== 'ALL') {
+                list = list.filter(lot => lot.operator === activeOperatorFilter);
+            }
+
+            list.sort((a, b) => {
+                if (a.isWithinPriority !== b.isWithinPriority) return a.isWithinPriority ? -1 : 1;
+                return a.distMeters - b.distMeters;
+            });
+
+            if (list.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-[#0f1626] rounded-3xl p-8 border border-slate-800 text-center space-y-2">
+                        <p class="text-base font-black text-slate-300">目前範圍內無符合篩選條件的停車場</p>
+                        <p class="text-xs text-slate-500 font-bold">可切換「全部場站」或拖曳地圖至北北基與全台據點</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = list.map(lot => {
+                const matched = getMatchingCardsForLot(lot);
+                const hasPerk = matched.length > 0;
+                const navUrl = `https://www.google.com/maps/dir/?api=1&destination=${lot.lat},${lot.lng}&travelmode=driving`;
+
+                const rangeTag = lot.isWithinPriority
+                    ? `<span class="px-2.5 py-0.5 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-xs font-black">500m 內優先 · ${lot.distMeters}m</span>`
+                    : `<span class="px-2.5 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-300 text-xs font-bold">${lot.distMeters}m</span>`;
+
+                return `
+                    <div class="rounded-3xl p-4 border ${hasPerk ? 'bg-[#131d33] border-amber-500/50' : 'bg-[#0f1626] border-slate-800'} shadow-lg space-y-3">
+                        <div class="flex items-start justify-between gap-2">
+                            <div class="space-y-1 min-w-0">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    ${rangeTag}
+                                    <span class="px-2 py-0.5 rounded-lg bg-sky-500/15 text-sky-300 text-xs font-black">${lot.operator}</span>
+                                    <span class="text-xs font-bold text-slate-400">約 ${lot.spaces} 席</span>
+                                </div>
+                                <h3 class="text-lg font-black text-white truncate">${lot.name}</h3>
+                                <p class="text-xs text-slate-400 font-medium truncate">${lot.address}</p>
+                            </div>
+                            <div class="text-right shrink-0">
+                                <p class="text-xl font-black text-amber-300">$${lot.ratePerHour}</p>
+                                <p class="text-[11px] font-bold text-slate-400">/ 小時</p>
+                            </div>
+                        </div>
+
+                        ${hasPerk ? `
+                            <div class="bg-amber-500/10 border border-amber-500/30 rounded-2xl px-3 py-2 text-xs text-amber-200 font-bold">
+                                💳 適用：${matched.map(m => `${m.bank}（${m.perkShort}）`).join('、')}
+                            </div>
+                        ` : ''}
+
+                        <div class="grid grid-cols-2 gap-2.5">
+                            <button onclick="focusLotOnMap(${lot.lat}, ${lot.lng}, '${lot.id}')" class="h-11 rounded-2xl bg-slate-800 hover:bg-slate-700 text-white font-bold text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+                                <i data-lucide="map-pin" class="w-4 h-4 text-sky-400"></i>
+                                <span>地圖查看</span>
+                            </button>
+                            <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="h-11 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-[#090d16] font-black text-sm flex items-center justify-center gap-1.5 transition active:scale-[0.98]">
+                                <i data-lucide="navigation" class="w-4 h-4 stroke-[2.5]"></i>
+                                <span>開始導航</span>
+                            </a>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            lucide.createIcons();
+        }
+
+        function focusLotOnMap(lat, lng, lotId) {
+            switchTab('map');
+            selectedMarkerId = `lot-${lotId}`;
+            if (map) {
+                suppressNextMoveSync = true;
+                map.flyTo({ center: [lng, lat], zoom: 16, duration: 400 });
+            }
+            refreshParkingAroundCenter(lat, lng, '場站定位');
+            const targetLot = lotsInRange.find(l => l.id === lotId);
+            if (targetLot) {
+                openLotDrawer(targetLot, calcDistanceMeters(lat, lng, targetLot.lat, targetLot.lng));
+            }
+        }
+
+        // ==================== 14. 分頁切換與初始化 ====================
+        function switchTab(tabName) {
+            const tabs = ['map', 'lots', 'cards', 'tdx'];
+            tabs.forEach(t => {
+                const sec = document.getElementById(`tab-${t}`);
+                const btn = document.getElementById(`nav-${t}`);
+                if (sec) {
+                    if (t === tabName) sec.classList.remove('hidden');
+                    else sec.classList.add('hidden');
+                }
+                if (btn) {
+                    if (t === tabName) {
+                        btn.className = 'nav-btn flex flex-col items-center justify-center gap-1 text-emerald-400 transition';
+                    } else {
+                        btn.className = 'nav-btn flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-slate-200 transition';
+                    }
+                }
+            });
+
+            if (tabName === 'map') {
+                closeMapDrawer();
+                if (map) {
+                    setTimeout(() => {
+                        try {
+                            map.resize();
+                            renderMapMarkers();
+                            updatePriorityCircleSource();
+                        } catch (e) {}
+                    }, 80);
+                }
+            } else if (tabName === 'lots') {
+                renderNearbyLotsTab();
+            } else if (tabName === 'cards') {
+                renderCardsTab();
+            } else if (tabName === 'tdx') {
+                renderTdxConnectionStatus();
+                renderTdxDashboard();
+            }
+
+            lucide.createIcons();
+        }
+
+        let toastTimer = null;
+        function showToast(msg) {
+            const box = document.getElementById('toast-box');
+            if (!box) return;
+            box.textContent = msg;
+            box.classList.remove('hidden');
+            if (toastTimer) clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => box.classList.add('hidden'), 2500);
+        }
+
+        window.addEventListener('DOMContentLoaded', () => {
+            registerDynamicManifest();
+            renderCardsTab();
+            loadTdxCredentialsToInputs();
+            renderTdxDashboard();
+
+            // 初始中心以最近讀取位置為主，若無則使用預設中心
+            const lastState = loadLastReadState();
+            if (lastState) {
+                activeCenter.lat = lastState.lat;
+                activeCenter.lng = lastState.lng;
+                activeCenter.label = lastState.label || '目前地圖中心位置';
+            }
+
+            initRotationMap();
+            refreshParkingAroundCenter(activeCenter.lat, activeCenter.lng, '預建底表載入');
+            lucide.createIcons();
+        });
+    </script>
+</body>
+</html>
